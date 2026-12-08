@@ -1,0 +1,197 @@
+// React Flow 画布：自定义节点 + 布局 + 搜索/选中高亮。
+// 性能要点：布局只在「图内容变化」时重算；SSE 进度更新不会重建节点数组。
+import * as React from 'react'
+import {
+  ReactFlow,
+  ReactFlowProvider,
+  Background,
+  BackgroundVariant,
+  Controls,
+  MiniMap,
+  Handle,
+  Position,
+  applyNodeChanges,
+  useReactFlow,
+} from '@xyflow/react'
+import { KIND_COLORS } from './icons'
+import { computeLayout, type FlowNode, type FlowEdge } from './layout'
+import type { Graph } from './bridge'
+
+const KindNode = React.memo(function KindNode(props: any) {
+  const { data, selected } = props
+  const node = data.node || {}
+  const isLayer = !!(node.meta && node.meta.isLayer) || node.kind === 'layer'
+  const color = KIND_COLORS[node.kind] || 'var(--ari-k-function)'
+  return (
+    <div
+      className="ari-node"
+      data-selected={selected ? '1' : '0'}
+      data-dim={data.dim ? '1' : undefined}
+      data-layer={isLayer ? '1' : undefined}
+      style={{ ['--ari-kind' as any]: color }}
+      title={node.sub ? `${node.label}\n${node.sub}` : node.label}
+    >
+      <span className="ari-node-bar" />
+      <div className="ari-node-body">
+        <div className="ari-node-top">
+          <span className="ari-node-label">{node.label}</span>
+          {node.ai ? <span className="ari-node-ai">AI</span> : null}
+        </div>
+        {node.sub ? <span className="ari-node-sub">{node.sub}</span> : null}
+      </div>
+      <Handle id="l" type="target" position={Position.Left} className="ari-handle" />
+      <Handle id="r" type="source" position={Position.Right} className="ari-handle" />
+      <Handle id="t" type="target" position={Position.Top} className="ari-handle" />
+      <Handle id="b" type="source" position={Position.Bottom} className="ari-handle" />
+    </div>
+  )
+})
+
+const nodeTypes = { ariKind: KindNode }
+const defaultEdgeOptions = { type: 'smoothstep' }
+
+/** 选中节点 + 一跳邻居：读大图时用它把无关部分压暗。 */
+function neighborIds(nodes: FlowNode[], edges: FlowEdge[], id: string): Set<string> {
+  const out = new Set<string>([id])
+  for (const edge of edges) {
+    if (edge.source === id) out.add(edge.target)
+    else if (edge.target === id) out.add(edge.source)
+  }
+  return out
+}
+
+function Inner(props: {
+  graph: Graph
+  direction: 'RIGHT' | 'DOWN'
+  density: 'compact' | 'comfortable'
+  animate: boolean
+  selectedId: string | null
+  highlight: Set<string>
+  highlightKey: string
+  onSelect: (node: any) => void
+  compact?: boolean
+}) {
+  const { graph, direction, density, animate, selectedId, highlightKey, onSelect } = props
+  const { fitView } = useReactFlow()
+  const [nodes, setNodes] = React.useState<FlowNode[]>([])
+  const [edges, setEdges] = React.useState<FlowEdge[]>([])
+
+  // 只有“换了内容/换了布局参数”才重新布局；generatedAt 由 Host 在重建视图时刷新
+  const layoutKey = `${graph.view}:${graph.generatedAt || 0}:${graph.nodes.length}:${graph.edges.length}:${direction}:${density}`
+
+  React.useEffect(() => {
+    const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    const result = computeLayout(graph, { direction, density, animate, highlight: new Set<string>() })
+    setNodes(result.nodes)
+    setEdges(result.edges)
+    const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt
+    // 把布局耗时回报给 Host，排查“卡”时不用靠猜
+    try {
+      fetch('/ariadne/rpc', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          cmd: 'client-error',
+          stage: 'perf:layout',
+          error: `${graph.view} nodes=${result.nodes.length} edges=${result.edges.length} layout=${elapsed.toFixed(1)}ms`,
+        }),
+      }).catch(() => {})
+    } catch {
+      /* ignore */
+    }
+    const timer = setTimeout(() => {
+      try {
+        fitView({ padding: 0.12, duration: animate ? 240 : 0, maxZoom: 1.1 })
+      } catch {
+        /* 容器还没量到尺寸 */
+      }
+    }, 50)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layoutKey])
+
+  const focus = React.useMemo(() => {
+    if (highlightKey) return null
+    if (!selectedId) return null
+    return neighborIds(nodes, edges, selectedId)
+  }, [selectedId, highlightKey, nodes, edges])
+
+  // 装饰层只依赖 [布局结果, 选中, 搜索词]；SSE 进度更新不会让它重算。
+  // 关键：没有视觉变化的节点直接返回原对象，这样 memo 过的节点组件不会被拖拽帧带着重渲染。
+  const decorated = React.useMemo(() => {
+    return nodes.map((n) => {
+      const dim = focus ? !focus.has(n.id) : false
+      const selected = n.id === selectedId
+      const prevDim = !!(n.data as any)?.dim
+      if (prevDim === dim && Boolean(n.selected) === selected) return n
+      return { ...n, selected, data: { ...n.data, dim } }
+    })
+  }, [nodes, selectedId, focus])
+
+  const decoratedEdges = React.useMemo(() => {
+    return edges.map((e) => {
+      if (!focus) return e
+      const dim = !(focus.has(e.source) && focus.has(e.target))
+      return { ...e, style: { ...(e.style || {}), opacity: dim ? 0.08 : 0.8 } }
+    })
+  }, [edges, focus])
+
+  const onNodesChange = React.useCallback(
+    (changes: any) => setNodes((prev) => applyNodeChanges(changes, prev as any) as any),
+    [],
+  )
+  const onNodeClick = React.useCallback((_event: any, node: any) => onSelect((node.data as any)?.node), [onSelect])
+  const onPaneClick = React.useCallback(() => onSelect(null), [onSelect])
+
+  return (
+    <ReactFlow
+      nodes={decorated as any}
+      edges={decoratedEdges as any}
+      nodeTypes={nodeTypes}
+      onNodesChange={onNodesChange}
+      onNodeClick={onNodeClick}
+      onPaneClick={onPaneClick}
+      nodesDraggable
+      nodesConnectable={false}
+      elementsSelectable
+      onlyRenderVisibleElements
+      fitView
+      minZoom={0.12}
+      maxZoom={1.8}
+      proOptions={{ hideAttribution: true }}
+      defaultEdgeOptions={defaultEdgeOptions as any}
+    >
+      <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--ari-border)" />
+      <Controls showInteractive={false} position="bottom-right" />
+      <MiniMap
+        pannable
+        zoomable
+        position="bottom-left"
+        maskColor="color-mix(in srgb, var(--ari-bg) 72%, transparent)"
+        style={{ width: 132, height: 88 }}
+        nodeColor={(n: any) => {
+          const node = n?.data?.node || {}
+          return KIND_COLORS[node.kind] || 'var(--ari-text-3)'
+        }}
+      />
+    </ReactFlow>
+  )
+}
+
+const MemoInner = React.memo(Inner, (prev, next) => (
+  prev.graph === next.graph &&
+  prev.selectedId === next.selectedId &&
+  prev.highlightKey === next.highlightKey &&
+  prev.direction === next.direction &&
+  prev.density === next.density &&
+  prev.animate === next.animate &&
+  prev.compact === next.compact
+))
+
+export function GraphCanvas(props: React.ComponentProps<typeof Inner>) {
+  return (
+    <ReactFlowProvider>
+      <MemoInner {...props} />
+    </ReactFlowProvider>
+  )
+}

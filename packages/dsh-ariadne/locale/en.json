@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Ariadne",
+    "description": "Turns the current project into navigable structure graphs: interaction layer, code logic, flow and data flow, with an AI that can edit the views.",
+    "detail": "docs/DETAIL.md"
+  }
+}

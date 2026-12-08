@@ -1,0 +1,6 @@
+# Ariadne bundle patch.
+# 单包单插件：一行 insert 即可。插件自身的可调项由插件自己持久化
+# （~/.dsh/ariadne/settings.json），不依赖 profile 层的 config 条目。
+- insert:
+    - id: ariadne
+      name: dsh-ariadne

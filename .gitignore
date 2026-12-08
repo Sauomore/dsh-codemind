@@ -1,0 +1,10 @@
+node_modules/
+*.log
+.DS_Store
+packages/dsh-ariadne/client/client.js.map
+demo/**/node_modules/
+demo/**/dist/
+demo/**/.dsh/
+
+# 本地探针脚本与解包出来的 DSH 内部文件（不入库）
+_probe/
