@@ -1,4 +1,4 @@
-﻿const call = async (cmd, args = {}) => (await (await fetch('http://127.0.0.1:65004/ariadne/rpc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cmd, ...args }) })).json())
+﻿const call = async (cmd, args = {}) => (await (await fetch('http://127.0.0.1:65004/codemap/rpc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cmd, ...args }) })).json())
 const tests = [
   ['defaultView', { defaultView: 'flow' }],
   ['layout.direction', { layout: { direction: 'DOWN' } }],

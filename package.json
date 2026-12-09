@@ -1,13 +1,13 @@
 {
-  "name": "ariadne-workspace",
+  "name": "codemap-workspace",
   "private": true,
   "version": "0.1.0",
-  "description": "Ariadne — a DeepSeek Harness plugin that turns a codebase into navigable graphs.",
+  "description": "CodeMap — a DeepSeek Harness plugin that turns a codebase into navigable graphs.",
   "type": "module",
   "scripts": {
-    "build": "node packages/dsh-ariadne/client/build.mjs",
-    "build:watch": "node packages/dsh-ariadne/client/build.mjs --watch",
-    "check": "node --check packages/dsh-ariadne/index.js"
+    "build": "node packages/dsh-codemap/client/build.mjs",
+    "build:watch": "node packages/dsh-codemap/client/build.mjs --watch",
+    "check": "node --check packages/dsh-codemap/index.js"
   },
   "devDependencies": {
     "@dagrejs/dagre": "^1.1.8",

@@ -1,5 +1,5 @@
 ﻿import fs from 'node:fs'
-const call = async (cmd, args = {}) => (await (await fetch('http://127.0.0.1:65004/ariadne/rpc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cmd, ...args }) })).json())
+const call = async (cmd, args = {}) => (await (await fetch('http://127.0.0.1:65004/codemap/rpc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cmd, ...args }) })).json())
 const st = await call('state')
 const g = await call('view', { view: 'logic' })
 fs.mkdirSync('preview', { recursive: true })

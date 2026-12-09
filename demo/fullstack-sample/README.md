@@ -1,6 +1,6 @@
-# Orbit（Ariadne 的验收样例）
+# Orbit（CodeMap 的验收样例）
 
-一个刻意写得像“vibe coding 产物”的全栈小项目，用来验证 Ariadne 能不能把一个陌生仓库讲清楚。
+一个刻意写得像“vibe coding 产物”的全栈小项目，用来验证 CodeMap 能不能把一个陌生仓库讲清楚。
 
 - `frontend/`：React 18 + TypeScript + React Router + zustand + React Query + axios
 - `backend/`：FastAPI + SQLAlchemy 2 + Pydantic

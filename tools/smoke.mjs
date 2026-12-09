@@ -1,9 +1,9 @@
-// 端到端冒烟测试：不依赖浏览器，直接走 /ariadne/rpc。
+// 端到端冒烟测试：不依赖浏览器，直接走 /codemap/rpc。
 // 用法：node tools/smoke.mjs [projectRoot]
-const BASE = process.env.ARIADNE_BASE || 'http://127.0.0.1:51983'
+const BASE = process.env.CODEMAP_BASE || 'http://127.0.0.1:51983'
 
 async function rpc(cmd, args = {}) {
-  const res = await fetch(`${BASE}/ariadne/rpc`, {
+  const res = await fetch(`${BASE}/codemap/rpc`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ cmd, ...args }),
@@ -13,7 +13,7 @@ async function rpc(cmd, args = {}) {
   return payload.data
 }
 
-const root = process.argv[2] || 'D:\\Ariadne\\demo\\fullstack-sample'
+const root = process.argv[2] || 'D:\\CodeMap\\demo\\fullstack-sample'
 const started = Date.now()
 
 const snap = await rpc('activate', { root })

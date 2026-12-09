@@ -10,7 +10,7 @@ const esbuild = require('esbuild')
 
 async function loadModule(file) {
   const result = await esbuild.build({
-    entryPoints: [path.join(process.cwd(), 'packages/dsh-ariadne/client/src', file)],
+    entryPoints: [path.join(process.cwd(), 'packages/dsh-codemap/client/src', file)],
     bundle: true,
     format: 'esm',
     write: false,
@@ -25,11 +25,11 @@ async function loadModule(file) {
 }
 
 const layout = await loadModule('layout.ts')
-const BASE = process.env.ARIADNE_BASE || 'http://127.0.0.1:65004'
-const project = process.argv[2] || 'D:\\Ariadne\\demo\\fullstack-sample'
+const BASE = process.env.CODEMAP_BASE || 'http://127.0.0.1:65004'
+const project = process.argv[2] || 'D:\\CodeMap\\demo\\fullstack-sample'
 
 async function rpc(cmd, args = {}) {
-  const res = await fetch(`${BASE}/ariadne/rpc`, {
+  const res = await fetch(`${BASE}/codemap/rpc`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ cmd, ...args }),

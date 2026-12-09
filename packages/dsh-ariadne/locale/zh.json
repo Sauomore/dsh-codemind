@@ -1,7 +1,0 @@
-{
-  "meta": {
-    "title": "Ariadne",
-    "description": "把 vibe coding 出来的黑箱拆成能走进去的结构图：总览、交互层、代码逻辑、流程、数据流五个视图。静态 AST 出骨架，AI 与 agent 补注解、改连线。",
-    "detail": "docs/DETAIL.md"
-  }
-}

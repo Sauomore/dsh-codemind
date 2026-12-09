@@ -1,7 +1,7 @@
 """生成 README 头图（docs/social-preview.png）。
 
 设计：左侧标题 + 一句话定位 + 五个视图药丸；右侧一小张“结构图”，
-用一根洋红线把节点串起来 —— 就是 Ariadne 的线团。
+用一根洋红线把节点串起来 —— 就是 CodeMap 的线团。
 """
 from __future__ import annotations
 
@@ -130,7 +130,7 @@ def main() -> None:
     draw = ImageDraw.Draw(img)
 
     # 标题
-    draw.text((84, 128), "Ariadne", font=font("seguisb.ttf", 96), fill=TEXT)
+    draw.text((84, 128), "CodeMap", font=font("seguisb.ttf", 96), fill=TEXT)
     draw.text((88, 250), "把 vibe coding 出来的黑箱，", font=font("msyh.ttc", 30), fill=TEXT_2)
     draw.text((88, 292), "拆成一张张能走进去的图", font=font("msyh.ttc", 30), fill=TEXT_2)
 

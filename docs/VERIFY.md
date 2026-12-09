@@ -1,10 +1,10 @@
 # 验收记录
 
-安装形态：`D:\Ariadne\packages\dsh-ariadne` 以 link 方式装进当前桌面 profile（`include:ariadne`），宿主侧插件与客户端 bundle 都已实际加载。
+安装形态：`D:\CodeMap\packages\dsh-codemap` 以 link 方式装进当前桌面 profile（`include:codemap`），宿主侧插件与客户端 bundle 都已实际加载。
 
 ## 1. 宿主侧（不需要浏览器）
 
-用 `tools/smoke.mjs` 直接打 `/ariadne/rpc`，对 `demo/fullstack-sample` 跑完整链路：
+用 `tools/smoke.mjs` 直接打 `/codemap/rpc`，对 `demo/fullstack-sample` 跑完整链路：
 
 ```
 activate → fullstack-sample
@@ -20,7 +20,7 @@ engine      ts=typescript-syntax  py=ast(3.12.14)  total 35 files
 
 ## 2. 客户端（桌面窗口里）
 
-客户端会把自己的注册结果回报给宿主，`GET /ariadne/health` 里可直接读到：
+客户端会把自己的注册结果回报给宿主，`GET /codemap/health` 里可直接读到：
 
 ```
 clientReport.steps = [locale, styles, bridge, sidebar-entry, main-panel,
@@ -33,12 +33,12 @@ clientReport.errors = []
 ## 3. AI 解读（真实模型，非桩）
 
 ```
-POST /ariadne/rpc {cmd:"interpret", nodeId:"m:frontend/src/api/client.ts"}
+POST /codemap/rpc {cmd:"interpret", nodeId:"m:frontend/src/api/client.ts"}
   → 5297 ms，model = deepseek-account / deepseek-flash（跟随 agentDefaultModel.currentSelection）
   → 返回内容正确指出 axios 单例、拦截器、401 处理与反向依赖
 
-POST /ariadne/rpc {cmd:"interpret", view:"flow"}
-  → 6830 ms，写入 .dsh/atlas/overlay.json 的 views.flow.summary
+POST /codemap/rpc {cmd:"interpret", view:"flow"}
+  → 6830 ms，写入 .dsh/codemap/overlay.json 的 views.flow.summary
   → 再次 GET view=flow 时 graph.viewSummary 有值（落盘生效）
 ```
 
@@ -47,13 +47,13 @@ POST /ariadne/rpc {cmd:"interpret", view:"flow"}
 ## 4. agent 工具（对话里直接改图）
 
 ```
-ariadne_read  status            → 项目、阶段、规模、技术栈、产物路径
-ariadne_read  graph logic       → 35/37 节点与连线
-ariadne_edit  add_node/update_node → 写入 overlay.json，重新扫描不丢
-ariadne_open  view=logic id=…   → 页面自动切到该视图并选中节点
+codemap_read  status            → 项目、阶段、规模、技术栈、产物路径
+codemap_read  graph logic       → 35/37 节点与连线
+codemap_edit  add_node/update_node → 写入 overlay.json，重新扫描不丢
+codemap_open  view=logic id=…   → 页面自动切到该视图并选中节点
 ```
 
-产物 `.dsh/atlas/overlay.json` 是纯 JSON、可提交；事实层缓存可清空重建。
+产物 `.dsh/codemap/overlay.json` 是纯 JSON、可提交；事实层缓存可清空重建。
 
 ## 5. 性能与交互回归
 
@@ -69,7 +69,7 @@ ariadne_open  view=logic id=…   → 页面自动切到该视图并选中节点
 | 流程页连线绕 | 所有链挤进一张 dagre | 改车道布局（一条链一行） |
 | 连线分不清 | 单一颜色贝塞尔 | 正交折线 + 按关系类型上色 + 选中压暗无关 |
 
-`/ariadne/health` 里保留了 `commands` 计数与 `clientError`（含 `perf:layout` 布局耗时），后续排查同类问题不需要靠猜。
+`/codemap/health` 里保留了 `commands` 计数与 `clientError`（含 `perf:layout` 布局耗时），后续排查同类问题不需要靠猜。
 
 ## 6. 已知边界
 

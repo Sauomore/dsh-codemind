@@ -4,7 +4,7 @@ import * as esbuild from 'esbuild'
 import path from 'node:path'
 import fs from 'node:fs'
 
-const root = path.resolve('packages/dsh-ariadne/client/src')
+const root = path.resolve('packages/dsh-codemap/client/src')
 const outDir = path.resolve('preview')
 
 const entry = `
@@ -26,8 +26,8 @@ function Panel({ mode3d, label }) {
   return React.createElement('div', { style: { display: 'flex', flexDirection: 'column', height: '100%', minWidth: 0, flex: 1 } },
     React.createElement('div', {
       style: {
-        padding: '6px 10px', fontSize: 11, color: 'var(--ari-text-3)',
-        borderBottom: '0.5px solid var(--ari-border)', background: 'var(--ari-layer)',
+        padding: '6px 10px', fontSize: 11, color: 'var(--cm-text-3)',
+        borderBottom: '0.5px solid var(--cm-border)', background: 'var(--cm-layer)',
       },
     }, label),
     React.createElement('div', { style: { flex: 1, minHeight: 0 } },
@@ -51,26 +51,26 @@ function Panel({ mode3d, label }) {
 function App() {
   const mode = (location.hash || '#split').slice(1)
   const one = mode === '2d' || mode === '3d'
-  return React.createElement('div', { className: 'ari-root', style: { height: '100vh' } },
-    React.createElement('div', { className: 'ari-topbar' },
-      React.createElement('div', { className: 'ari-brand' },
-        React.createElement('span', { className: 'ari-title' }, 'Ariadne · 预览 ' + mode),
+  return React.createElement('div', { className: 'cm-root', style: { height: '100vh' } },
+    React.createElement('div', { className: 'cm-topbar' },
+      React.createElement('div', { className: 'cm-brand' },
+        React.createElement('span', { className: 'cm-title' }, 'CodeMap · 预览 ' + mode),
       ),
-      React.createElement('div', { className: 'ari-spacer' }),
-      React.createElement('span', { className: 'ari-pill', 'data-tone': 'ok' },
-        React.createElement('span', { className: 'ari-dot' }),
+      React.createElement('div', { className: 'cm-spacer' }),
+      React.createElement('span', { className: 'cm-pill', 'data-tone': 'ok' },
+        React.createElement('span', { className: 'cm-dot' }),
         snap.status.memoryFiles + ' 文件 / ' + graph.nodes.length + ' 节点 / ' + graph.edges.length + ' 边',
       ),
     ),
-    React.createElement('div', { className: 'ari-body' },
-      React.createElement('div', { className: 'ari-main' },
+    React.createElement('div', { className: 'cm-body' },
+      React.createElement('div', { className: 'cm-main' },
         one
-          ? React.createElement('div', { className: 'ari-canvas' },
+          ? React.createElement('div', { className: 'cm-canvas' },
               React.createElement(Panel, { mode3d: mode === '3d', label: mode === '3d' ? '3D' : '2D' }),
             )
-          : React.createElement('div', { className: 'ari-canvas', 'data-split': '1' },
+          : React.createElement('div', { className: 'cm-canvas', 'data-split': '1' },
               React.createElement(Panel, { mode3d: false, label: '2D' }),
-              React.createElement('div', { className: 'ari-split-divider' }),
+              React.createElement('div', { className: 'cm-split-divider' }),
               React.createElement(Panel, { mode3d: true, label: '3D' }),
             ),
       ),

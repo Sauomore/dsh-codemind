@@ -4,11 +4,11 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const esbuild = require('esbuild')
-const r = await esbuild.build({ entryPoints: [path.join(process.cwd(), 'packages/dsh-ariadne/client/src/layout.ts')], bundle: true, format: 'esm', write: false, platform: 'node', external: ['@dagrejs/dagre'], logLevel: 'silent' })
+const r = await esbuild.build({ entryPoints: [path.join(process.cwd(), 'packages/dsh-codemap/client/src/layout.ts')], bundle: true, format: 'esm', write: false, platform: 'node', external: ['@dagrejs/dagre'], logLevel: 'silent' })
 const t = path.join(process.cwd(), '.route-check/l-dump.mjs')
 fs.writeFileSync(t, r.outputFiles[0].text)
 const layout = await import(pathToFileURL(t).href)
-const rpc = async (cmd, args) => (await (await fetch('http://127.0.0.1:65004/ariadne/rpc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cmd, ...args }) })).json()).data
+const rpc = async (cmd, args) => (await (await fetch('http://127.0.0.1:65004/codemap/rpc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cmd, ...args }) })).json()).data
 
 const out = {}
 for (const view of ['logic', 'interaction', 'flow', 'overview']) {

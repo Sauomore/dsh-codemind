@@ -1,0 +1,448 @@
+// CodeMap 的浏览器侧入口：注册五个扩展点 + 一份样式 + 一条 Host 通道。
+import * as React from 'react'
+import rfCss from '@xyflow/react/dist/style.css'
+import ownCss from './styles.css'
+import { CodeMapStore, rpc, type State } from './bridge'
+import { MainPage, InlinePage, RightPane, SidebarIcon } from './shell'
+import { SettingsSection } from './settings'
+import { CodeMapMark } from './icons'
+import { Markdown } from './md'
+import { detectLang, makeT } from './i18n'
+
+const NS = 'codemap'
+const PANEL_ID = 'codemap'
+const VIEW_TAB_ID = 'codemap'
+const TAB_KIND = 'codemap-structure'
+const TAB_TYPE_ID = 'dsh-codemap/structure'
+
+const CSS_TEXT = `${String(rfCss)}\n${String(ownCss)}`
+
+const LOCALE = {
+  zh: {
+    nav: 'CodeMap',
+    viewTab: 'CodeMap',
+    settingsSection: 'CodeMap',
+    settingsDescription: '项目结构图：交互层、代码逻辑、流程与数据流',
+    rightTitle: '结构速览',
+  },
+  en: {
+    nav: 'CodeMap',
+    viewTab: 'CodeMap',
+    settingsSection: 'CodeMap',
+    settingsDescription: 'Project structure graphs: interaction, logic, flow and data',
+    rightTitle: 'Structure',
+  },
+}
+
+export const inject = ['slots', 'locale']
+
+function encodePath(p: string) {
+  return p
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter((s) => s.length > 0)
+    .map((segment) => encodeURIComponent(segment).replace(/%3A/gi, ':'))
+    .join('/')
+}
+
+export function apply(ctx: any) {
+  const store = new CodeMapStore()
+
+  // 每一步都记账：某个扩展点注册失败时，页面仍然能用，但要把原因回报给 Host，
+  // 否则插件会「静默消失」，排查只能靠猜。
+  const report: { steps: string[]; errors: { step: string; message: string }[]; href?: string } = { steps: [], errors: [] }
+  const track = <T,>(name: string, run: () => T, fallback: T): T => {
+    try {
+      const value = run()
+      report.steps.push(name)
+      return value
+    } catch (error: any) {
+      report.errors.push({ step: name, message: String(error?.message ?? error) })
+      return fallback
+    }
+  }
+  const sendReport = () => {
+    try {
+      report.href = typeof location !== 'undefined' ? `${location.origin}${location.pathname}` : ''
+      rpc('client-report', { report, ua: typeof navigator !== 'undefined' ? navigator.userAgent : '' }).catch(() => {})
+    } catch {
+      /* 上报失败不影响功能 */
+    }
+  }
+  const fx = (name: string, body: () => any, label: string) => track(name, () => ctx.effect(body, label), () => {})
+
+  track('locale', () => ctx.effect(() => ctx.locale.register(NS, LOCALE), 'codemap: locale dictionaries'), () => {})
+  const t = ctx.locale.bind(NS)
+
+  // 样式：随插件卸载一起移除
+  fx('styles', () => {
+    const element = document.createElement('style')
+    element.setAttribute('data-codemap-style', '1')
+    element.textContent = CSS_TEXT
+    document.head.appendChild(element)
+    return () => {
+      try {
+        element.remove()
+      } catch {
+        /* 已被移除 */
+      }
+    }
+  }, 'codemap: styles')
+
+  // Host 通道（SSE + RPC）。页面本身不存业务状态。
+  fx('bridge', () => {
+    store.boot()
+    return () => store.dispose()
+  }, 'codemap: host bridge')
+
+  const hostLanguage = (): string => {
+    try {
+      const locale = ctx.locale
+      const candidates = [
+        typeof locale.get === 'function' ? locale.get() : undefined,
+        typeof locale.current === 'function' ? locale.current() : undefined,
+        locale.language,
+        locale.locale,
+        locale.preference,
+      ]
+      for (const value of candidates) {
+        if (typeof value === 'string' && value.trim()) return value
+      }
+    } catch {
+      /* ignore */
+    }
+    return document.documentElement.lang || 'zh'
+  }
+
+  const openPanel = () => {
+    try {
+      ctx.layout?.selectPanel?.(PANEL_ID)
+    } catch {
+      /* 面板尚未注册 */
+    }
+  }
+
+  const openRightTab = () => {
+    try {
+      ctx.get?.('sidebarRight')?.openTab?.(TAB_KIND)
+    } catch {
+      /* 右栏不可用 */
+    }
+  }
+
+  const copy = (text: string) => {
+    try {
+      navigator.clipboard?.writeText(text)
+      store.toast('已复制')
+    } catch {
+      /* 剪贴板不可用 */
+    }
+  }
+
+  const api = {
+    scan: () => store.scan(),
+    setView: (view: string) => store.setView(view),
+    activate: (root: string) => store.activate(root),
+    selectNode: (id: string | null) => store.selectNode(id),
+    interpret: (target: { view?: string; nodeId?: string }) => store.interpret(target),
+    saveNote: (id: string, text: string) => store.saveNote(id, text),
+    loadView: (view: string) => store.loadView(view),
+    copy,
+    openFile: (file: string, line?: number) => {
+      const root = store.state.snapshot?.active?.root
+      if (!root) return
+      const abs = `${root.replace(/\\/g, '/')}/${file}`
+      try {
+        const address = `dsh-resource://file/absolute/${encodePath(abs)}`
+        const opened = ctx.sidebarRight?.openResource?.(address, { params: { line } })
+        if (opened !== undefined) return
+      } catch {
+        /* 回退到复制路径 */
+      }
+      copy(abs)
+    },
+    saveSettings: (patch: Record<string, unknown>) => store.saveSettings(patch),
+    // 设置区调的键名是 save；这里必须提供，否则每个开关点了都会抛
+    // “api.save is not a function”，表现就是「设置点不动」。
+    save: (patch: Record<string, unknown>) => store.saveSettings(patch),
+    models: () => store.models(),
+    resetCache: async () => {
+      try {
+        await rpc('reset', { what: 'cache' })
+        store.toast('已清空缓存')
+        store.scan()
+      } catch (error: any) {
+        store.toast(String(error?.message ?? error))
+      }
+    },
+    resetOverlay: async () => {
+      try {
+        const file = store.state.snapshot?.overlay?.file
+        await rpc('reset', { what: 'overlay', file })
+        store.toast('已删除 overlay.json')
+        store.loadView(store.state.activeView)
+      } catch (error: any) {
+        store.toast(String(error?.message ?? error))
+      }
+    },
+    toast: (text: string) => store.toast(text),
+    probe: (provider?: string | null, model?: string | null) => store.probeModel(provider, model),
+    retry: () => store.reload(),
+    dismissError: () => store.clearError(),
+    openPanel,
+    openRightTab,
+    hostLanguage,
+  }
+
+  fx('sidebar-entry', () => {
+    const strong = ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+      name: 'sidebar.panellist',
+      id: PANEL_ID,
+      order: 32,
+      // 用最保守的写法：纯字符串 label，不挂 locale 选项（和已装插件的可用写法一致）
+      label: 'CodeMap',
+    }, SidebarIcon))
+    return () => {
+      try {
+        strong?.()
+      } catch {
+        /* ignore */
+      }
+    }
+  }, 'codemap: sidebar entry')
+
+  fx('main-panel', () => {
+    const strong = ctx.slots.inject('main', () => ctx.slots.register({
+      name: 'main',
+      key: PANEL_ID,
+      locale: NS,
+      inject: () => ({ codemap: api, hostLanguage, onOpenPanel: openPanel, hooks: { codemap: store } }),
+    }, MainSlot))
+    return () => {
+      try {
+        strong?.()
+      } catch {
+        /* ignore */
+      }
+    }
+  }, 'codemap: main panel')
+
+  fx('settings-section', () => {
+    const disposers = []
+    disposers.push(ctx.slots.inject('settings.section', () => ctx.slots.register({
+      name: 'settings.section',
+      id: 'codemap',
+      order: 34,
+      label: () => t('settingsSection'),
+      locale: NS,
+      inject: () => ({ codemap: api, hostLanguage, hooks: { codemap: store } }),
+    }, SettingsSlot)))
+    disposers.push(ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+      name: 'settings.section.icon',
+      id: 'codemap',
+    }, (props: any) => <CodeMapMark size={props?.size || 16} active={props?.active} />)))
+    return () => {
+      for (const dispose of disposers) {
+        try {
+          dispose?.()
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  }, 'codemap: settings section')
+
+  fx('conversation-view', () => {
+    const strong = ctx.slots.inject('conversation.view', () => ctx.slots.register({
+      name: 'conversation.view',
+      id: VIEW_TAB_ID,
+      order: 30,
+      locale: NS,
+      label: () => t('viewTab'),
+      inject: () => ({ codemap: api, hostLanguage, hooks: { codemap: store }, onOpenPanel: openPanel, onOpenRightTab: openRightTab }),
+    }, InlineSlot))
+    return () => {
+      try {
+        strong?.()
+      } catch {
+        /* ignore */
+      }
+    }
+  }, 'codemap: conversation view')
+
+  // 右侧栏：一种“页面型”标签，正文挂在 sidebar.right.pane.tab 上。
+  fx('right-tab', () => {
+    const tabs = ctx.get?.('sidebarRightTabs')
+    if (!tabs?.register) return () => {}
+    const disposeType = tabs.register({
+      id: TAB_TYPE_ID,
+      kind: TAB_KIND,
+      priority: 'extension',
+      title: () => t('rightTitle'),
+      guide: [{
+        id: 'structure',
+        order: 30,
+        title: () => t('rightTitle'),
+        description: () => t('settingsDescription'),
+        icon: (props: any) => <CodeMapMark size={props?.size || 20} active />,
+      }],
+      keepMounted: true,
+    })
+    const disposeBody = ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+      name: 'sidebar.right.pane.tab',
+      key: TAB_TYPE_ID,
+      locale: NS,
+      inject: () => ({ codemap: api, hostLanguage, hooks: { codemap: store }, onOpenPanel: openPanel }),
+    }, RightSlot))
+    return () => {
+      try {
+        disposeBody?.()
+      } catch {
+        /* ignore */
+      }
+      try {
+        disposeType?.()
+      } catch {
+        /* ignore */
+      }
+    }
+  }, 'codemap: right sidebar tab')
+
+  // AI 要求打开页面时，把主面板切过去。
+  fx('focus-navigation', () => {
+    let pending = false
+    const unsubscribe = store.subscribe(() => {
+      if (store.pendingOpen && !pending) {
+        pending = true
+        store.pendingOpen = false
+        openPanel()
+        setTimeout(() => {
+          pending = false
+        }, 400)
+      }
+    })
+    return () => unsubscribe()
+  }, 'codemap: focus navigation')
+
+  setTimeout(sendReport, 400)
+  setTimeout(sendReport, 2500)
+}
+
+/* ------------------------------ 组件包装 ------------------------------ */
+
+function reportError(stage: string, error: unknown) {
+  try {
+    fetch('/codemap/rpc', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ cmd: 'client-error', stage, error: String((error as any)?.stack ?? error ?? '').slice(0, 4000) }),
+    }).catch(() => {})
+  } catch {
+    /* 忽略上报失败 */
+  }
+}
+
+class Boundary extends React.Component<{ label: string; children?: React.ReactNode }, { error: any }> {
+  constructor(props: any) {
+    super(props)
+    this.state = { error: null }
+  }
+  static getDerivedStateFromError(error: any) {
+    return { error }
+  }
+  componentDidCatch(error: any) {
+    reportError(`render:${this.props.label}`, error)
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="cm-root" style={{ padding: 24 }}>
+          <div className="cm-error" style={{ margin: 0 }}>
+            CodeMap 渲染失败：{String(this.state.error?.message ?? this.state.error)}
+          </div>
+        </div>
+      )
+    }
+    return this.props.children as any
+  }
+}
+
+/**
+ * 从槽位 props 里取我们注入的 api。
+ * 关键：必须用命名空间键 `codemap`，不能叫 `api` —— 宿主自己也会注入一个 `api`，
+ * 同名时我们的会被覆盖，于是设置区每个控件都调不到 save（0.0.2 的「点不动」）。
+ */
+function slotApi(props: any): any {
+  return props?.codemap || props?.api || {}
+}
+
+function useSlotState(props: any): State | null {
+  const hook = typeof props?.useCodemap === 'function' ? props.useCodemap : () => null
+  return hook((snapshot: State) => snapshot)
+}
+
+function MainSlot(props: any) {
+  const state = useSlotState(props)
+  React.useEffect(() => {
+    reportError('main-props', new Error('keys=' + Object.keys(props).join(',') + ' hooks=' + (typeof props.useCodemap) + ' api=' + (typeof props.api)))
+  }, [])
+  if (!state) return <div className="cm-root" style={{ padding: 24 }}><div className="cm-error">CodeMap: useCodemap 未注入</div></div>
+  return (
+    <Boundary label="main">
+      <MainPage state={state} actions={slotApi(props)} hostLanguage={props.hostLanguage} />
+    </Boundary>
+  )
+}
+
+function InlineSlot(props: any) {
+  const state = useSlotState(props)
+  if (!state) return <div className="cm-root cm-inline" style={{ padding: 24 }}><div className="cm-error">CodeMap: useCodemap 未注入</div></div>
+  return (
+    <Boundary label="inline">
+      <InlinePage
+        state={state}
+        actions={slotApi(props)}
+        hostLanguage={props.hostLanguage}
+        onOpenPanel={props.onOpenPanel}
+      />
+    </Boundary>
+  )
+}
+function RightSlot(props: any) {
+  const state = useSlotState(props)
+  if (!state) return <div className="cm-root cm-right" style={{ padding: 16 }}><div className="cm-error">CodeMap: useCodemap 未注入</div></div>
+  return (
+    <Boundary label="right">
+      <RightPane state={state} actions={slotApi(props)} hostLanguage={props.hostLanguage} onOpenPanel={props.onOpenPanel} />
+    </Boundary>
+  )
+}
+
+function SettingsSlot(props: any) {
+  const state = useSlotState(props)
+  const lang = detectLang(state?.snapshot?.settings?.locale, typeof props.hostLanguage === 'function' ? props.hostLanguage() : 'zh')
+  const tr = React.useMemo(() => makeT(lang), [lang])
+  if (!state) return <div className="cm-settings"><div className="cm-error">CodeMap: useCodemap 未注入</div></div>
+  return (
+    <Boundary label="settings">
+      <SettingsSection state={state} tr={tr} api={slotApi(props)} />
+    </Boundary>
+  )
+}
+
+/** 给离线冒烟测试用的内部句柄（浏览器里没人用）。 */
+export const __internals = {
+  Markdown,
+  MainPage,
+  InlinePage,
+  RightPane,
+  SettingsSection,
+  SidebarIcon,
+  MainSlot,
+  InlineSlot,
+  RightSlot,
+  SettingsSlot,
+  CodeMapMark,
+  makeT,
+  detectLang,
+}
