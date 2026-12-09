@@ -81,6 +81,7 @@ if (!Array.isArray(moduleExports.inject)) throw new Error('缺少 inject 导出'
 /* ------------------------------- 假 ctx ---------------------------------- */
 const registrations = []
 const effects = []
+const injectFaces = []
 const fakeCtx = {
   logger: { info: () => {}, warn: () => {} },
   effect(fn, label) {
@@ -103,6 +104,14 @@ const fakeCtx = {
     },
     register(options) {
       registrations.push(`register:${options.name}${options.key ? ':' + options.key : ''}${options.id ? ':' + options.id : ''}`)
+      // 把 inject 面暴露出来，后面要断言“设置区需要的键都在”
+      if (typeof options.inject === 'function') {
+        try {
+          injectFaces.push({ name: options.name, face: options.inject() })
+        } catch (error) {
+          throw new Error(`${options.name} 的 inject() 抛错：${error?.message ?? error}`)
+        }
+      }
       return () => {}
     },
   },
@@ -233,6 +242,32 @@ for (const token of ['<strong>', '<ul>', '<ol>', '<li>', '<code>', '<blockquote>
 if (mdHtml.includes('**')) throw new Error('markdown 残留了未解析的 **')
 const escaped = renderToStaticMarkup(React.createElement(internals.Markdown, { text: '<img src=x onerror=alert(1)> **hi**' }))
 if (escaped.includes('<img')) throw new Error('markdown 没有转义原始 HTML')
+
+/* --------------------- 槽位注入面的契约（防 0.0.2 那类事故） --------------------- */
+// 设置区每个控件都调 api.save；0.0.2 的 api 对象里只有 saveSettings，
+// 于是所有开关点了都抛 “api.save is not a function”，界面表现是「点不动」。
+const settingsFace = injectFaces.find((x) => x.name === 'settings.section')?.face
+if (!settingsFace) throw new Error('没抓到 settings.section 的注入面')
+// 注入面必须挂在 `ariadne` 下：宿主自己也注入 `api`，同名会被覆盖
+if (!settingsFace.ariadne) throw new Error('settings.section 的注入面没有 ariadne 命名空间（会被宿主的 api 覆盖）')
+const SETTINGS_API_KEYS = ['save', 'models', 'probe', 'resetCache', 'resetOverlay', 'scan', 'toast']
+const missingApi = SETTINGS_API_KEYS.filter((key) => typeof settingsFace.ariadne[key] !== 'function')
+if (missingApi.length) throw new Error(`设置区注入面缺少方法：${missingApi.join(', ')}（点了会没反应）`)
+
+// 主面板/右栏/会话视图都靠 api 驱动，检查关键动作是否齐全
+const ACTION_KEYS = ['scan', 'setView', 'activate', 'selectNode', 'interpret', 'saveNote', 'copy', 'loadView']
+for (const name of ['main', 'conversation.view', 'sidebar.right.pane.tab']) {
+  const face = injectFaces.find((x) => x.name === name)?.face
+  if (!face) throw new Error(`没抓到 ${name} 的注入面`)
+  if (!face.ariadne) throw new Error(`${name} 的注入面没有 ariadne 命名空间`)
+  const missing = ACTION_KEYS.filter((key) => typeof face.ariadne[key] !== 'function')
+  if (missing.length) throw new Error(`${name} 缺少方法：${missing.join(', ')}`)
+  // useAriadne 由宿主从 hooks 派生，所以这里校验 hooks 里的 store 是否可订阅
+  const store = face.hooks?.ariadne
+  if (!store || typeof store.getSnapshot !== 'function' || typeof store.subscribe !== 'function') {
+    throw new Error(`${name} 的 hooks.ariadne 不是可订阅的 store`)
+  }
+}
 
 console.log('client bundle 检查通过')
 console.log('  registrations:', registrations.join(', '))

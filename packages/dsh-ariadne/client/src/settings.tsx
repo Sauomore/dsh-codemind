@@ -64,6 +64,11 @@ export function SettingsSection(props: { state: State; tr: (k: string) => string
   if (!settings) return <div className="ari-settings">…</div>
 
   const save = async (patch: Record<string, unknown>) => {
+    if (typeof api.save !== 'function') {
+      // 兜底：api 少键时给出可读提示，而不是静默失败（0.0.2 就是这样挂的）
+      api.toast('设置通道未就绪，请重载窗口后重试')
+      return null
+    }
     const next = await api.save(patch)
     if (next) api.toast(tr('setSaved'))
     else api.toast(String(state.error || tr('failed')))

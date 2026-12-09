@@ -162,6 +162,9 @@ export function apply(ctx: any) {
       copy(abs)
     },
     saveSettings: (patch: Record<string, unknown>) => store.saveSettings(patch),
+    // 设置区调的键名是 save；这里必须提供，否则每个开关点了都会抛
+    // “api.save is not a function”，表现就是「设置点不动」。
+    save: (patch: Record<string, unknown>) => store.saveSettings(patch),
     models: () => store.models(),
     resetCache: async () => {
       try {
@@ -213,7 +216,7 @@ export function apply(ctx: any) {
       name: 'main',
       key: PANEL_ID,
       locale: NS,
-      inject: () => ({ api, hostLanguage, onOpenPanel: openPanel, hooks: { ariadne: store } }),
+      inject: () => ({ ariadne: api, hostLanguage, onOpenPanel: openPanel, hooks: { ariadne: store } }),
     }, MainSlot))
     return () => {
       try {
@@ -232,7 +235,7 @@ export function apply(ctx: any) {
       order: 34,
       label: () => t('settingsSection'),
       locale: NS,
-      inject: () => ({ api, hostLanguage, hooks: { ariadne: store } }),
+      inject: () => ({ ariadne: api, hostLanguage, hooks: { ariadne: store } }),
     }, SettingsSlot)))
     disposers.push(ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
       name: 'settings.section.icon',
@@ -256,7 +259,7 @@ export function apply(ctx: any) {
       order: 30,
       locale: NS,
       label: () => t('viewTab'),
-      inject: () => ({ api, hostLanguage, hooks: { ariadne: store }, onOpenPanel: openPanel, onOpenRightTab: openRightTab }),
+      inject: () => ({ ariadne: api, hostLanguage, hooks: { ariadne: store }, onOpenPanel: openPanel, onOpenRightTab: openRightTab }),
     }, InlineSlot))
     return () => {
       try {
@@ -289,7 +292,7 @@ export function apply(ctx: any) {
       name: 'sidebar.right.pane.tab',
       key: TAB_TYPE_ID,
       locale: NS,
-      inject: () => ({ api, hostLanguage, hooks: { ariadne: store }, onOpenPanel: openPanel }),
+      inject: () => ({ ariadne: api, hostLanguage, hooks: { ariadne: store }, onOpenPanel: openPanel }),
     }, RightSlot))
     return () => {
       try {
@@ -364,6 +367,15 @@ class Boundary extends React.Component<{ label: string; children?: React.ReactNo
   }
 }
 
+/**
+ * 从槽位 props 里取我们注入的 api。
+ * 关键：必须用命名空间键 `ariadne`，不能叫 `api` —— 宿主自己也会注入一个 `api`，
+ * 同名时我们的会被覆盖，于是设置区每个控件都调不到 save（0.0.2 的「点不动」）。
+ */
+function slotApi(props: any): any {
+  return props?.ariadne || props?.api || {}
+}
+
 function useSlotState(props: any): State | null {
   const hook = typeof props?.useAriadne === 'function' ? props.useAriadne : () => null
   return hook((snapshot: State) => snapshot)
@@ -377,7 +389,7 @@ function MainSlot(props: any) {
   if (!state) return <div className="ari-root" style={{ padding: 24 }}><div className="ari-error">Ariadne: useAriadne 未注入</div></div>
   return (
     <Boundary label="main">
-      <MainPage state={state} actions={props.api} hostLanguage={props.hostLanguage} />
+      <MainPage state={state} actions={slotApi(props)} hostLanguage={props.hostLanguage} />
     </Boundary>
   )
 }
@@ -389,7 +401,7 @@ function InlineSlot(props: any) {
     <Boundary label="inline">
       <InlinePage
         state={state}
-        actions={props.api}
+        actions={slotApi(props)}
         hostLanguage={props.hostLanguage}
         onOpenPanel={props.onOpenPanel}
       />
@@ -401,7 +413,7 @@ function RightSlot(props: any) {
   if (!state) return <div className="ari-root ari-right" style={{ padding: 16 }}><div className="ari-error">Ariadne: useAriadne 未注入</div></div>
   return (
     <Boundary label="right">
-      <RightPane state={state} actions={props.api} hostLanguage={props.hostLanguage} onOpenPanel={props.onOpenPanel} />
+      <RightPane state={state} actions={slotApi(props)} hostLanguage={props.hostLanguage} onOpenPanel={props.onOpenPanel} />
     </Boundary>
   )
 }
@@ -413,7 +425,7 @@ function SettingsSlot(props: any) {
   if (!state) return <div className="ari-settings"><div className="ari-error">Ariadne: useAriadne 未注入</div></div>
   return (
     <Boundary label="settings">
-      <SettingsSection state={state} tr={tr} api={props.api} />
+      <SettingsSection state={state} tr={tr} api={slotApi(props)} />
     </Boundary>
   )
 }
