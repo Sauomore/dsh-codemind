@@ -598,16 +598,10 @@
   pointer-events: none;
 }
 
-/* 四向连接点只用来给边定锚点：不可见、不可点、不可拖，但必须存在 */
+/* 四向连接点只用来给边定锚点：不可见、不可点，但必须保留尺寸（否则边端点算不出来） */
 .ari-handle {
   opacity: 0 !important;
   pointer-events: none !important;
-  width: 1px !important;
-  height: 1px !important;
-  min-width: 0 !important;
-  min-height: 0 !important;
-  border: 0 !important;
-  background: transparent !important;
 }
 
 .ari-node-bar {
@@ -958,6 +952,35 @@
   border: 1.5px solid var(--ari-border-strong);
   border-top-color: var(--ari-accent);
   animation: ari-spin 0.7s linear infinite;
+}
+
+/* 模型自检结果 */
+.ari-probe {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  border: 0.5px solid var(--ari-border);
+  background: var(--ari-layer-2);
+  color: var(--ari-text-2);
+}
+
+.ari-probe[data-ok='1'] {
+  border-color: color-mix(in srgb, var(--ari-k-data) 45%, var(--ari-border));
+}
+
+.ari-probe[data-ok='0'] {
+  border-color: color-mix(in srgb, var(--ari-k-entry) 45%, var(--ari-border));
+}
+
+.ari-probe-head {
+  margin-top: 4px;
+  color: var(--ari-text-3);
+  font-family: var(--dsh-font-family-code, ui-monospace, monospace);
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 @keyframes ari-spin {

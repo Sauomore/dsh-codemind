@@ -41,6 +41,7 @@ export type FlowEdge = {
   className?: string
   markerEnd?: unknown
   style?: Record<string, unknown>
+  zIndex?: number
   data?: Record<string, unknown>
 }
 
@@ -100,8 +101,8 @@ function routeAll(
   return usable.map((e) => {
     const flow = toFlowEdge(byId.get(e.id) || e, opts)
     const route = routed.get(e.id)
-    if (route) flow.path = route.path
-    flow.data = { ...(flow.data || {}), layoutKey }
+    // 路径必须放进 data.path：自定义边组件读的是 props.data，不是 props.path
+    flow.data = { ...(flow.data || {}), path: route?.path || '', layoutKey }
     return flow
   })
 }

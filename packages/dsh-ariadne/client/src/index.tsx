@@ -183,6 +183,7 @@ export function apply(ctx: any) {
       }
     },
     toast: (text: string) => store.toast(text),
+    probe: (provider?: string | null, model?: string | null) => store.probeModel(provider, model),
     retry: () => store.reload(),
     dismissError: () => store.clearError(),
     openPanel,

@@ -6,6 +6,16 @@ import type { Settings, State } from './bridge'
 export type SettingsApi = {
   save: (patch: Record<string, unknown>) => Promise<Settings | null>
   models: () => Promise<{ available: { id: string; name: string; models: { id: string; name: string }[] }[]; resolved: any }>
+  probe: (provider?: string | null, model?: string | null) => Promise<{
+    ok: boolean
+    model?: { provider: string; model: string }
+    ms?: number
+    textChars?: number
+    reasoningChars?: number
+    textHead?: string
+    counts?: Record<string, number>
+    error?: string
+  }>
   resetCache: () => Promise<void>
   resetOverlay: () => Promise<void>
   scan: () => void
@@ -25,6 +35,18 @@ export function SettingsSection(props: { state: State; tr: (k: string) => string
   const [include, setInclude] = React.useState('')
   const [exclude, setExclude] = React.useState('')
   const [atlasDir, setAtlasDir] = React.useState('')
+  const [probing, setProbing] = React.useState(false)
+  const [probe, setProbe] = React.useState<{
+    ok: boolean
+    model?: { provider: string; model: string }
+    ms?: number
+    textChars?: number
+    reasoningChars?: number
+    textHead?: string
+    counts?: Record<string, number>
+    error?: string
+  } | null>(null)
+  const [manualModel, setManualModel] = React.useState('')
 
   React.useEffect(() => {
     api.models().then(setModels).catch(() => setModels({ available: [], resolved: null }))
@@ -188,21 +210,84 @@ export function SettingsSection(props: { state: State; tr: (k: string) => string
         <Row label={tr('setAi')} hint={tr('setAiHint')}>
           <Switch checked={settings.ai.enabled !== false} onChange={(value) => save({ ai: { enabled: value } })} />
         </Row>
-        <Row label={tr('setModel')} hint={models?.resolved ? `当前生效：${models.resolved.provider} / ${models.resolved.model}` : tr('setModelHint')}>
-          <div style={{ display: 'flex', gap: 8 }}>
+        <Row
+          label={tr('setModel')}
+          hint={models?.resolved
+            ? `当前生效：${models.resolved.provider} / ${models.resolved.model}`
+            : tr('setModelHint')}
+          stack
+        >
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <SelectField
               value={selectedProvider}
-              width={150}
+              width={170}
               options={providerOptions}
               onChange={(value) => save({ ai: { provider: value || null, model: null } })}
             />
             <SelectField
               value={settings.ai.model || ''}
-              width={170}
+              width={190}
               options={modelOptions}
               onChange={(value) => save({ ai: { model: value || null } })}
             />
+            <Btn
+              disabled={probing}
+              onClick={async () => {
+                setProbing(true)
+                try {
+                  const result = await api.probe(settings.ai.provider || null, settings.ai.model || null)
+                  setProbe(result)
+                  if (result?.ok && (result.textChars || 0) > 0) api.toast(`模型可用 · ${result.textChars} 字`)
+                  else api.toast(result?.error || '这个模型没有返回正文，换一个试试')
+                } catch (error: any) {
+                  setProbe({ ok: false, error: String(error?.message ?? error) })
+                  api.toast(String(error?.message ?? error))
+                } finally {
+                  setProbing(false)
+                }
+              }}
+            >
+              {probing ? tr('setTesting') : tr('setTestModel')}
+            </Btn>
           </div>
+
+          {/* provider 没有给出模型列表时，允许直接填 model id —— 有些自定义 provider 只有裸 id */}
+          <div style={{ display: 'flex', gap: 8, marginTop: 8, alignItems: 'center' }}>
+            <TextField
+              value={manualModel || (settings.ai.model || '')}
+              placeholder="或直接填模型 id，例如 deepseek-flash"
+              mono
+              onCommit={(value) => {
+                setManualModel(value)
+                save({ ai: { model: value || null } })
+              }}
+            />
+          </div>
+
+          {probe ? (
+            <div className="ari-probe" data-ok={probe.ok && (probe.textChars || 0) > 0 ? '1' : '0'}>
+              {probe.ok && (probe.textChars || 0) > 0 ? (
+                <>
+                  <strong>可用</strong>
+                  {' · '}
+                  {probe.model?.provider}/{probe.model?.model}
+                  {' · '}
+                  {probe.textChars} 字正文
+                  {probe.reasoningChars ? `（另有 ${probe.reasoningChars} 字推理）` : ''}
+                  {' · '}
+                  {probe.ms} ms
+                  {probe.textHead ? <div className="ari-probe-head">{probe.textHead}</div> : null}
+                </>
+              ) : (
+                <>
+                  <strong>不可用</strong>
+                  {' · '}
+                  {probe.error || `只收到 ${JSON.stringify(probe.counts || {})}，没有正文`}
+                  <div className="ari-probe-head">这类 provider 通常是工具调用专用通道，换一个再试。</div>
+                </>
+              )}
+            </div>
+          ) : null}
         </Row>
         <Row label={tr('setScope')} hint={tr('setModelHint')}>
           <Segmented

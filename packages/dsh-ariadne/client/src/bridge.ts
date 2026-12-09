@@ -435,6 +435,23 @@ export class AriadneStore {
     }
   }
 
+  async probeModel(provider?: string | null, model?: string | null) {
+    return rpc<{
+      ok: boolean
+      model?: { provider: string; model: string; source?: string }
+      ms?: number
+      textChars?: number
+      reasoningChars?: number
+      textHead?: string
+      counts?: Record<string, number>
+      error?: string
+      failure?: unknown
+    }>('llm-probe', {
+      ...(provider ? { provider } : {}),
+      ...(model ? { model } : {}),
+    })
+  }
+
   async interpret(target: { view?: string; nodeId?: string }) {
     this.update({ busy: true, error: null })
     try {

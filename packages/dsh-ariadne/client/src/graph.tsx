@@ -42,20 +42,34 @@ const KindNode = React.memo(function KindNode(props: any) {
         {node.sub ? <span className="ari-node-sub">{node.sub}</span> : null}
       </div>
       {/*
-        这四个 Handle 必须保留：React Flow 靠节点的 handle 边界来算边的锚点，
-        没有 handle 的节点，边会被当成“找不到端点”而不渲染（线就直接消失了）。
-        我们自己的 path 覆盖了连线形状，所以它们只需要存在、不可见、不可拖。
+        这四个 Handle 是必需的：React Flow 在 EdgeWrapper 里会取
+        getEdgePosition(sourceNode, targetNode, sourceHandle, targetHandle)，
+        找不到 handle 就把 sourceX 置为 null，然后 `return null` 整条边不渲染——
+        而且不会报错，表现就是“线全没了”。
+        我们自己的 path 覆盖了连线形状，所以它们只要存在、不可见、不可拖。
       */}
-      <Handle id="l" type="target" position={Position.Left} className="ari-handle" isConnectable={false} />
-      <Handle id="r" type="source" position={Position.Right} className="ari-handle" isConnectable={false} />
-      <Handle id="t" type="target" position={Position.Top} className="ari-handle" isConnectable={false} />
-      <Handle id="b" type="source" position={Position.Bottom} className="ari-handle" isConnectable={false} />
+      <Handle id="l" type="target" position={Position.Left} className="ari-handle" style={HANDLE_STYLE} isConnectable={false} />
+      <Handle id="r" type="source" position={Position.Right} className="ari-handle" style={HANDLE_STYLE} isConnectable={false} />
+      <Handle id="t" type="target" position={Position.Top} className="ari-handle" style={HANDLE_STYLE} isConnectable={false} />
+      <Handle id="b" type="source" position={Position.Bottom} className="ari-handle" style={HANDLE_STYLE} isConnectable={false} />
     </div>
   )
 })
 
 const nodeTypes = { ariKind: KindNode }
 const defaultEdgeOptions = { type: 'ariOrtho' }
+
+/** 隐藏锚点：必须保留真实尺寸，否则 React Flow 算不出边端点。 */
+const HANDLE_STYLE: React.CSSProperties = {
+  width: 1,
+  height: 1,
+  minWidth: 1,
+  minHeight: 1,
+  opacity: 0,
+  border: 'none',
+  background: 'transparent',
+  pointerEvents: 'none',
+}
 
 /** 选中节点 + 一跳邻居：读大图时用它把无关部分压暗。 */
 function neighborIds(nodes: FlowNode[], edges: FlowEdge[], id: string): Set<string> {

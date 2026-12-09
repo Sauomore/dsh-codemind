@@ -109,7 +109,8 @@ function bridgeify(path: string, bridges: Point[]): string {
 
 export function OrthoEdge(props: any) {
   const { id, data, style, markerEnd, label } = props
-  const raw: string = data?.path || ''
+  // 路径来自布局器；两处都读一遍，避免字段搬家时整条线消失
+  const raw: string = data?.path || props.path || ''
   // 交叉点按“同一次布局”缓存：布局一变，路径集合就换 key
   const layoutKey = data?.layoutKey || ''
   const [bridgeKey, setBridgeKey] = React.useState('')
@@ -153,7 +154,14 @@ export function OrthoEdge(props: any) {
     }
   }, [raw, id, layoutKey, bridgeKey])
 
-  if (!raw) return null
+  if (!raw) {
+    // 没拿到路径时退回一条直线：宁可显示得不完美，也不能整条消失且不报错
+    const sx = props.sourceX ?? 0
+    const sy = props.sourceY ?? 0
+    const tx = props.targetX ?? sx + 40
+    const ty = props.targetY ?? sy
+    return <BaseEdge id={id} path={`M${sx} ${sy} L${tx} ${ty}`} style={style as any} markerEnd={markerEnd} interactionWidth={14} />
+  }
   const path = bridgeify(raw, bridges)
   return (
     <>
