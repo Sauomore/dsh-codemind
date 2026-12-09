@@ -216,7 +216,7 @@ export function apply(ctx: any) {
       name: 'main',
       key: PANEL_ID,
       locale: NS,
-      inject: () => ({ codemind: api, hostLanguage, onOpenPanel: openPanel, hooks: { codemind: store } }),
+      inject: () => ({ codemind: api, hostLanguage, onOpenPanel: openPanel, hooks: { codemind: store }, codemindStore: store }),
     }, MainSlot))
     return () => {
       try {
@@ -235,7 +235,7 @@ export function apply(ctx: any) {
       order: 34,
       label: () => t('settingsSection'),
       locale: NS,
-      inject: () => ({ codemind: api, hostLanguage, hooks: { codemind: store } }),
+      inject: () => ({ codemind: api, hostLanguage, hooks: { codemind: store }, codemindStore: store }),
     }, SettingsSlot)))
     disposers.push(ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
       name: 'settings.section.icon',
@@ -259,7 +259,7 @@ export function apply(ctx: any) {
       order: 30,
       locale: NS,
       label: () => t('viewTab'),
-      inject: () => ({ codemind: api, hostLanguage, hooks: { codemind: store }, onOpenPanel: openPanel, onOpenRightTab: openRightTab }),
+      inject: () => ({ codemind: api, hostLanguage, hooks: { codemind: store }, codemindStore: store, onOpenPanel: openPanel, onOpenRightTab: openRightTab }),
     }, InlineSlot))
     return () => {
       try {
@@ -292,7 +292,7 @@ export function apply(ctx: any) {
       name: 'sidebar.right.pane.tab',
       key: TAB_TYPE_ID,
       locale: NS,
-      inject: () => ({ codemind: api, hostLanguage, hooks: { codemind: store }, onOpenPanel: openPanel }),
+      inject: () => ({ codemind: api, hostLanguage, hooks: { codemind: store }, codemindStore: store, onOpenPanel: openPanel }),
     }, RightSlot))
     return () => {
       try {
@@ -376,9 +376,25 @@ function slotApi(props: any): any {
   return props?.codemind || props?.api || {}
 }
 
+/**
+ * 从槽位 props 里取状态。
+ *
+ * 不再依赖宿主根据 hooks 键派生出来的 hook 名（`useCodeMind` / `useCodemind` / …）：
+ * 名字怎么拼是宿主内部约定，改了名字就整片白屏。这里直接用我们自己注入的 store 订阅。
+ */
 function useSlotState(props: any): State | null {
-  const hook = typeof props?.useCodeMind === 'function' ? props.useCodeMind : () => null
-  return hook((snapshot: State) => snapshot)
+  const store = props?.codemindStore
+  const subscribe = React.useCallback(
+    (onChange: () => void) => (typeof store?.subscribe === 'function' ? store.subscribe(onChange) : () => {}),
+    [store],
+  )
+  const getSnapshot = React.useCallback(() => (typeof store?.getSnapshot === 'function' ? store.getSnapshot() : null), [store])
+  const state = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  if (state) return state
+  // 兜底：万一宿主把 store 换成了派生的 hook，仍然尝试用它
+  const hook = props?.useCodeMind || props?.useCodemind || props?.useCodemap || props?.useAriadne
+  if (typeof hook === 'function') return hook((snapshot: State) => snapshot)
+  return null
 }
 
 function MainSlot(props: any) {
