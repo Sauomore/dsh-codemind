@@ -1,0 +1,42 @@
+﻿<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Ariadne 预览</title>
+<style>
+  /* 宿主主题变量的最小替身（深色） */
+  :root {
+    --dsw-alias-bg-base: #16181c;
+    --dsw-alias-bg-layer-1: #1d2026;
+    --dsw-alias-bg-layer-2: #22262d;
+    --dsw-alias-card-fill: #1d2026;
+    --dsw-alias-border-l2: rgba(255,255,255,.08);
+    --dsw-alias-border-l3: rgba(255,255,255,.16);
+    --dsw-alias-label-primary: #eceef2;
+    --dsw-alias-label-secondary: #a8adba;
+    --dsw-alias-label-tertiary: #7d838f;
+    --dsw-alias-label-caption: #666c78;
+    --dsw-alias-interactive-bg-hover: rgba(255,255,255,.06);
+    --dsw-alias-interactive-bg-active: rgba(255,255,255,.1);
+    --dsw-alias-brand-primary: #d6318f;
+    --dsw-alias-state-error-primary: #e05b4e;
+    --dsw-alias-state-success-primary: #4ea86b;
+    --dsw-content-font-size: 13px;
+    --dsh-font-family-code: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  html, body { margin: 0; height: 100%; background: #16181c; }
+  #app { height: 100%; }
+</style>
+<link rel="stylesheet" href="../node_modules/@xyflow/react/dist/style.css">
+<style id="ari-styles"></style>
+</head>
+<body>
+<div id="app"></div>
+<script src="data.js"></script>
+<script>
+  // 把插件自己的 styles.css 注入进来（打包时以文本形式内联）
+  window.__ARI_CSS_URL__ = '../packages/dsh-ariadne/client/src/styles.css'
+</script>
+<script src="preview.js"></script>
+</body>
+</html>

@@ -135,7 +135,9 @@ function Inner(props: {
     }
     const timer = setTimeout(() => {
       try {
-        fitView({ padding: 0.12, duration: animate ? 240 : 0, maxZoom: 1.1 })
+        // 关键：依赖图常见的宽高比是 10:1 以上，fitView 若一路缩到 0.15，
+        // 文字会小到没法读。这里给一个最小缩放，宁可让用户平移，也不要把图缩成一条线。
+        fitView({ padding: 0.12, duration: animate ? 240 : 0, minZoom: 0.45, maxZoom: 1.05 })
       } catch {
         /* 容器还没量到尺寸 */
       }
@@ -260,7 +262,8 @@ function Inner(props: {
       elementsSelectable
       onlyRenderVisibleElements
       fitView
-      minZoom={0.12}
+      fitViewOptions={{ padding: 0.12, minZoom: 0.45, maxZoom: 1.05 }}
+      minZoom={0.1}
       maxZoom={1.8}
       proOptions={{ hideAttribution: true }}
       defaultEdgeOptions={defaultEdgeOptions as any}
@@ -290,6 +293,11 @@ const MemoInner = React.memo(Inner, (prev, next) => (
   prev.direction === next.direction &&
   prev.density === next.density &&
   prev.animate === next.animate &&
+  // 这三项漏掉会让「2D/3D 切换」「彩色连线」「连线粗细」点了没反应：
+  // memo 判定 props 没变 → 组件不重渲染 → 布局不重算
+  prev.colorful === next.colorful &&
+  prev.edgeWidth === next.edgeWidth &&
+  prev.mode3d === next.mode3d &&
   prev.compact === next.compact
 ))
 

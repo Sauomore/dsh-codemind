@@ -262,6 +262,10 @@ overlay 目录 · 清空缓存 / 清空 overlay。
 
 MIT
 
+## 收录声明
+
+本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
+
 ---
 
 <sub>↑ [English](#dsh-ariadne) · [回到顶部](#ariadne)</sub>
