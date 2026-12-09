@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
 const here = path.dirname(fileURLToPath(import.meta.url))
-const bundle = path.join(here, '..', 'packages', 'dsh-codemap', 'client', 'client.js')
+const bundle = path.join(here, '..', 'packages', 'dsh-codemind', 'client', 'client.js')
 
 /* ------------------------- 浏览器环境的最小替身 ------------------------- */
 const styleNodes = []
@@ -63,7 +63,7 @@ if (!code.includes('__ModuleLoader__.load')) throw new Error('bundle 不是 Modu
 new Function(code)()
 const captured = globalThis.__captured
 if (!captured) throw new Error('bundle 没有调用 __ModuleLoader__.load')
-if (captured.id !== 'dsh-codemap') throw new Error(`模块 id 不对：${captured.id}`)
+if (captured.id !== 'dsh-codemind') throw new Error(`模块 id 不对：${captured.id}`)
 
 const moduleExports = captured.factory((id) => {
   switch (id) {
@@ -140,7 +140,7 @@ const expected = [
   'inject:settings.section.icon',
   'inject:conversation.view',
   'inject:sidebar.right.pane.tab',
-  'tabtype:codemap-structure',
+  'tabtype:codemind-structure',
 ]
 const missing = expected.filter((item) => !registrations.includes(item))
 if (missing.length) throw new Error(`缺少注册：${missing.join(', ')}`)
@@ -181,7 +181,7 @@ const snapshot = {
     ai: { enabled: true, provider: null, model: null, scope: 'view' },
     layout: { direction: 'RIGHT', density: 'comfortable', animate: true },
     locale: 'zh',
-    atlasDir: '.dsh/codemap',
+    atlasDir: '.dsh/codemind',
     lastProject: null,
   },
   summary: {
@@ -192,7 +192,7 @@ const snapshot = {
     entrypoints: [{ rel: 'src/main.tsx', kind: 'entry', label: 'main.tsx' }],
   },
   catalog: [{ id: 'overview', title: '总览', count: null }, { id: 'interaction', title: '交互层', count: 7 }],
-  overlay: { dir: '.dsh/codemap', file: '.dsh/codemap/overlay.json', views: 0, notes: 0, updatedAt: 0 },
+  overlay: { dir: '.dsh/codemind', file: '.dsh/codemind/overlay.json', views: 0, notes: 0, updatedAt: 0 },
   focus: null,
   views: ['overview', 'interaction', 'logic', 'flow', 'data'],
 }
@@ -206,10 +206,10 @@ for (const [label, element] of [
   ['right', React.createElement(internals.RightPane, { state: filledState, actions: noopActions, hostLanguage: () => 'en', onOpenPanel: () => {} })],
   ['settings', React.createElement(internals.SettingsSection, { state: filledState, tr: internals.makeT('zh'), api: { save: async () => null, models: async () => ({ available: [], resolved: null }), resetCache: async () => {}, resetOverlay: async () => {}, scan: () => {}, toast: () => {} } })],
   // 槽位包装层：模拟宿主真正注入的 props（注意故意不传 hostLanguage，验证兜底）
-  ['slot-main', React.createElement(internals.MainSlot, { useCodemap: (sel) => sel(filledState), api: noopActions, t: (key) => key })],
-  ['slot-inline', React.createElement(internals.InlineSlot, { useCodemap: (sel) => sel(filledState), api: noopActions, t: (key) => key })],
-  ['slot-right', React.createElement(internals.RightSlot, { useCodemap: (sel) => sel(filledState), api: noopActions, t: (key) => key })],
-  ['slot-settings', React.createElement(internals.SettingsSlot, { useCodemap: (sel) => sel(filledState), api: { save: async () => null, models: async () => ({ available: [], resolved: null }), resetCache: async () => {}, resetOverlay: async () => {}, scan: () => {}, toast: () => {} } })],
+  ['slot-main', React.createElement(internals.MainSlot, { useCodeMind: (sel) => sel(filledState), api: noopActions, t: (key) => key })],
+  ['slot-inline', React.createElement(internals.InlineSlot, { useCodeMind: (sel) => sel(filledState), api: noopActions, t: (key) => key })],
+  ['slot-right', React.createElement(internals.RightSlot, { useCodeMind: (sel) => sel(filledState), api: noopActions, t: (key) => key })],
+  ['slot-settings', React.createElement(internals.SettingsSlot, { useCodeMind: (sel) => sel(filledState), api: { save: async () => null, models: async () => ({ available: [], resolved: null }), resetCache: async () => {}, resetOverlay: async () => {}, scan: () => {}, toast: () => {} } })],
 ]) {
   const html = renderToStaticMarkup(element)
   if (/渲染失败|not a function|undefined is not/.test(html)) throw new Error(`${label} 渲染进了错误态：${html.slice(0, 200)}`)
@@ -248,10 +248,10 @@ if (escaped.includes('<img')) throw new Error('markdown 没有转义原始 HTML'
 // 于是所有开关点了都抛 “api.save is not a function”，界面表现是「点不动」。
 const settingsFace = injectFaces.find((x) => x.name === 'settings.section')?.face
 if (!settingsFace) throw new Error('没抓到 settings.section 的注入面')
-// 注入面必须挂在 `codemap` 下：宿主自己也注入 `api`，同名会被覆盖
-if (!settingsFace.codemap) throw new Error('settings.section 的注入面没有 codemap 命名空间（会被宿主的 api 覆盖）')
+// 注入面必须挂在 `codemind` 下：宿主自己也注入 `api`，同名会被覆盖
+if (!settingsFace.codemind) throw new Error('settings.section 的注入面没有 codemind 命名空间（会被宿主的 api 覆盖）')
 const SETTINGS_API_KEYS = ['save', 'models', 'probe', 'resetCache', 'resetOverlay', 'scan', 'toast']
-const missingApi = SETTINGS_API_KEYS.filter((key) => typeof settingsFace.codemap[key] !== 'function')
+const missingApi = SETTINGS_API_KEYS.filter((key) => typeof settingsFace.codemind[key] !== 'function')
 if (missingApi.length) throw new Error(`设置区注入面缺少方法：${missingApi.join(', ')}（点了会没反应）`)
 
 // 主面板/右栏/会话视图都靠 api 驱动，检查关键动作是否齐全
@@ -259,13 +259,13 @@ const ACTION_KEYS = ['scan', 'setView', 'activate', 'selectNode', 'interpret', '
 for (const name of ['main', 'conversation.view', 'sidebar.right.pane.tab']) {
   const face = injectFaces.find((x) => x.name === name)?.face
   if (!face) throw new Error(`没抓到 ${name} 的注入面`)
-  if (!face.codemap) throw new Error(`${name} 的注入面没有 codemap 命名空间`)
-  const missing = ACTION_KEYS.filter((key) => typeof face.codemap[key] !== 'function')
+  if (!face.codemind) throw new Error(`${name} 的注入面没有 codemind 命名空间`)
+  const missing = ACTION_KEYS.filter((key) => typeof face.codemind[key] !== 'function')
   if (missing.length) throw new Error(`${name} 缺少方法：${missing.join(', ')}`)
-  // useCodemap 由宿主从 hooks 派生，所以这里校验 hooks 里的 store 是否可订阅
-  const store = face.hooks?.codemap
+  // useCodeMind 由宿主从 hooks 派生，所以这里校验 hooks 里的 store 是否可订阅
+  const store = face.hooks?.codemind
   if (!store || typeof store.getSnapshot !== 'function' || typeof store.subscribe !== 'function') {
-    throw new Error(`${name} 的 hooks.codemap 不是可订阅的 store`)
+    throw new Error(`${name} 的 hooks.codemind 不是可订阅的 store`)
   }
 }
 

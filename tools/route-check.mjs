@@ -9,8 +9,8 @@ import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 // route.ts 是 TS：先用 esbuild 就地转成 JS 再 import
 const esbuild = require('esbuild')
-const root = path.resolve('packages/dsh-codemap/client/src')
-const outDir = path.join(require('os').tmpdir(), 'codemap-route-check')
+const root = path.resolve('packages/dsh-codemind/client/src')
+const outDir = path.join(require('os').tmpdir(), 'codemind-route-check')
 
 async function loadModule(file) {
   const result = await esbuild.build({
@@ -32,11 +32,11 @@ async function loadModule(file) {
 const layout = await loadModule('layout.ts')
 const route = await loadModule('route.ts')
 
-const BASE = process.env.CODEMAP_BASE || 'http://127.0.0.1:58039'
-const project = process.argv[2] || 'D:\\CodeMap\\demo\\fullstack-sample'
+const BASE = process.env.CODEMIND_BASE || 'http://127.0.0.1:58039'
+const project = process.argv[2] || 'D:\\codemind\\demo\\fullstack-sample'
 
 async function rpc(cmd, args = {}) {
-  const res = await fetch(`${BASE}/codemap/rpc`, {
+  const res = await fetch(`${BASE}/codemind/rpc`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ cmd, ...args }),

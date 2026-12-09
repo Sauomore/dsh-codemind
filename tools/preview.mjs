@@ -4,7 +4,7 @@ import * as esbuild from 'esbuild'
 import path from 'node:path'
 import fs from 'node:fs'
 
-const root = path.resolve('packages/dsh-codemap/client/src')
+const root = path.resolve('packages/dsh-codemind/client/src')
 const outDir = path.resolve('preview')
 
 const entry = `
@@ -54,7 +54,7 @@ function App() {
   return React.createElement('div', { className: 'cm-root', style: { height: '100vh' } },
     React.createElement('div', { className: 'cm-topbar' },
       React.createElement('div', { className: 'cm-brand' },
-        React.createElement('span', { className: 'cm-title' }, 'CodeMap · 预览 ' + mode),
+        React.createElement('span', { className: 'cm-title' }, 'codemind · 预览 ' + mode),
       ),
       React.createElement('div', { className: 'cm-spacer' }),
       React.createElement('span', { className: 'cm-pill', 'data-tone': 'ok' },

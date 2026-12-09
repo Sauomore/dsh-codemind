@@ -17,10 +17,10 @@ function walk(dir, out = []) {
 
 // 工具 id、环境变量、旧标识别名：这些之前被边界正则跳过
 const RULES = [
-  [/codemap_(read|edit|open)/g, 'codemap_$1'],
-  [/CODEMAP_/g, 'CODEMAP_'],
-  [/codemap/gi, 'codemap'],
-  [/codemap/g, 'CodeMap'],
+  [/codemind_(read|edit|open)/g, 'codemind_$1'],
+  [/CODEMIND_/g, 'CODEMIND_'],
+  [/codemind/gi, 'codemind'],
+  [/codemind/g, 'codemind'],
 ]
 
 let n = 0

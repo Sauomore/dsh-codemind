@@ -1,13 +1,13 @@
 {
-  "name": "codemap-workspace",
+  "name": "codemind-workspace",
   "private": true,
   "version": "0.1.0",
-  "description": "CodeMap — a DeepSeek Harness plugin that turns a codebase into navigable graphs.",
+  "description": "codemind — a DeepSeek Harness plugin that turns a codebase into navigable graphs.",
   "type": "module",
   "scripts": {
-    "build": "node packages/dsh-codemap/client/build.mjs",
-    "build:watch": "node packages/dsh-codemap/client/build.mjs --watch",
-    "check": "node --check packages/dsh-codemap/index.js"
+    "build": "node packages/dsh-codemind/client/build.mjs",
+    "build:watch": "node packages/dsh-codemind/client/build.mjs --watch",
+    "check": "node --check packages/dsh-codemind/index.js"
   },
   "devDependencies": {
     "@dagrejs/dagre": "^1.1.8",
