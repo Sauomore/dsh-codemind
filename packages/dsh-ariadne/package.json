@@ -1,7 +1,7 @@
 {
   "name": "dsh-ariadne",
   "version": "0.0.1",
-  "description": "Turns a codebase into navigable graphs: interaction layer, code logic, flows and data flow, with an AI that can edit the views.",
+  "description": "Turns a vibe-coded black box into graphs you can walk through: overview, interaction, code logic, flow and data flow. A static AST draws the skeleton; the AI and the agent annotate it and rewire the edges.",
   "type": "module",
   "main": "./index.js",
   "license": "MIT",

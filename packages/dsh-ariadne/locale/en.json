@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Ariadne",
-    "description": "Turns the current project into navigable structure graphs: interaction layer, code logic, flow and data flow, with an AI that can edit the views.",
+    "description": "Turns a vibe-coded black box into graphs you can walk through: overview, interaction, code logic, flow and data flow. A static AST draws the skeleton; the AI and the agent annotate it and rewire the edges.",
     "detail": "docs/DETAIL.md"
   }
 }
