@@ -15,6 +15,7 @@ import {
 } from '@xyflow/react'
 import { KIND_COLORS } from './icons'
 import { computeLayout, type FlowNode, type FlowEdge } from './layout'
+import { routeEdges } from './route'
 import { edgeTypes } from './ortho-edge'
 import type { Graph } from './bridge'
 
@@ -23,6 +24,9 @@ const KindNode = React.memo(function KindNode(props: any) {
   const node = data.node || {}
   const isLayer = !!(node.meta && node.meta.isLayer) || node.kind === 'layer'
   const color = KIND_COLORS[node.kind] || 'var(--ari-k-function)'
+  // 3D：越远的节点越小、越暗，并投出更长的影子
+  const scale = typeof data.scale === 'number' ? data.scale : 1
+  const far = typeof data.far === 'number' ? data.far : 0
   return (
     <div
       className="ari-node"
@@ -30,7 +34,13 @@ const KindNode = React.memo(function KindNode(props: any) {
       data-dim={data.dim ? '1' : undefined}
       data-focus={data.focus ? '1' : undefined}
       data-layer={isLayer ? '1' : undefined}
-      style={{ ['--ari-kind' as any]: color }}
+      data-far={far > 0.05 ? String(Math.round(far * 100)) : undefined}
+      style={{
+        ['--ari-kind' as any]: color,
+        transform: scale !== 1 ? `scale(${scale})` : undefined,
+        transformOrigin: 'left center',
+        filter: far > 0.05 ? `brightness(${1 - far * 0.28})` : undefined,
+      }}
       title={node.sub ? `${node.label}\n${node.sub}` : node.label}
     >
       <span className="ari-node-bar" />
@@ -88,23 +98,24 @@ function Inner(props: {
   animate: boolean
   colorful: boolean
   edgeWidth: number
+  mode3d: boolean
   selectedId: string | null
   highlight: Set<string>
   highlightKey: string
   onSelect: (node: any) => void
   compact?: boolean
 }) {
-  const { graph, direction, density, animate, colorful, edgeWidth, selectedId, highlight, highlightKey, onSelect } = props
+  const { graph, direction, density, animate, colorful, edgeWidth, mode3d, selectedId, highlight, highlightKey, onSelect } = props
   const { fitView } = useReactFlow()
   const [nodes, setNodes] = React.useState<FlowNode[]>([])
   const [edges, setEdges] = React.useState<FlowEdge[]>([])
 
   // 只有“换了内容/换了布局参数”才重新布局；generatedAt 由 Host 在重建视图时刷新
-  const layoutKey = `${graph.view}:${graph.generatedAt || 0}:${graph.nodes.length}:${graph.edges.length}:${direction}:${density}:${colorful}:${edgeWidth}`
+  const layoutKey = `${graph.view}:${graph.generatedAt || 0}:${graph.nodes.length}:${graph.edges.length}:${direction}:${density}:${colorful}:${edgeWidth}:${mode3d}`
 
   React.useEffect(() => {
     const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
-    const result = computeLayout(graph, { direction, density, animate, colorful, edgeWidth, highlight: new Set<string>() })
+    const result = computeLayout(graph, { direction, density, animate, colorful, edgeWidth, mode3d, highlight: new Set<string>() })
     setNodes(result.nodes)
     setEdges(result.edges)
     const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt
@@ -184,15 +195,59 @@ function Inner(props: {
     })
   }, [edges, focus])
 
+  // 拖动节点时，与它相连的线必须跟着重算。
+  // 我们的边是"预先算好的静态路径"，React Flow 挪节点不会动它，所以这里手动重路由
+  // 被拖动节点的邻居边（只算这几条，不是全图重排，所以拖起来不卡）。
+  const nodesRef = React.useRef<FlowNode[]>([])
+  React.useEffect(() => {
+    nodesRef.current = nodes
+  }, [nodes])
+
+  const followDrag = React.useCallback((nextNodes: FlowNode[], moved: string[]) => {
+    if (!moved.length) return
+    const movedSet = new Set(moved)
+    const rects = new Map<string, { x: number; y: number; w: number; h: number }>()
+    for (const n of nextNodes) {
+      rects.set(n.id, {
+        x: n.position.x,
+        y: n.position.y,
+        w: n.width || 208,
+        h: n.height || 52,
+      })
+    }
+    setEdges((prev) => {
+      let changed = false
+      const next = prev.map((edge) => {
+        if (!movedSet.has(edge.source) && !movedSet.has(edge.target)) return edge
+        const lane = routeEdges([edge], rects).get(edge.id)
+        if (!lane || !lane.path) return edge
+        if ((edge.data as any)?.path === lane.path) return edge
+        changed = true
+        return { ...edge, data: { ...(edge.data || {}), path: lane.path } }
+      })
+      return changed ? next : prev
+    })
+  }, [])
+
   const onNodesChange = React.useCallback(
-    (changes: any) => setNodes((prev) => applyNodeChanges(changes, prev as any) as any),
-    [],
+    (changes: any) => {
+      const current = nodesRef.current
+      const next = applyNodeChanges(changes, current as any) as any as FlowNode[]
+      nodesRef.current = next
+      setNodes(next)
+      const moved = changes
+        .filter((c: any) => c.type === 'position' && c.position)
+        .map((c: any) => c.id as string)
+      if (moved.length) followDrag(next, moved)
+    },
+    [followDrag],
   )
   const onNodeClick = React.useCallback((_event: any, node: any) => onSelect((node.data as any)?.node), [onSelect])
   const onPaneClick = React.useCallback(() => onSelect(null), [onSelect])
 
   return (
     <ReactFlow
+      className={mode3d ? 'ari-flow-3d' : undefined}
       nodes={decorated as any}
       edges={decoratedEdges as any}
       nodeTypes={nodeTypes}

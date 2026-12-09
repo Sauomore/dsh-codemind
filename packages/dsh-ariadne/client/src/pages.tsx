@@ -287,6 +287,7 @@ export function OverviewPage(props: { state: State; actions: Actions; tr: (k: st
               animate={state.snapshot?.settings?.layout?.animate !== false}
               colorful={state.snapshot?.settings?.layout?.colorfulEdges !== false}
               edgeWidth={state.snapshot?.settings?.layout?.edgeWidth ?? 1.35}
+              mode3d={state.snapshot?.settings?.layout?.mode === '3d'}
               selectedId={state.node?.id || null}
               highlight={new Set<string>()}
               highlightKey=""
@@ -350,6 +351,7 @@ export function GraphPage(props: {
 
   const term = query.trim()
   const hitCount = term ? hits.length : 0
+  const mode = state.snapshot?.settings?.layout?.mode || '2d'
 
   if (!graph) {
     const phase = String(state.snapshot?.status?.phase || 'idle')
@@ -414,21 +416,42 @@ export function GraphPage(props: {
         <IconBtn title={tr('fit')} onClick={() => setFitToken((n) => n + 1)}><FitIcon /></IconBtn>
         <Btn icon={<SparkIcon />} disabled={busy || state.snapshot?.settings?.ai?.enabled === false} onClick={onInterpret}>{busy ? tr('interpreting') : tr('interpret')}</Btn>
       </div>
-      <div className="ari-canvas">
+      <div className="ari-canvas" data-split={mode === 'split' ? '1' : undefined}>
         <GraphCanvas
-          key={fitToken}
+          key={`a-${fitToken}`}
           graph={graph}
           direction={state.snapshot?.settings?.layout?.direction || 'RIGHT'}
           density={state.snapshot?.settings?.layout?.density || 'comfortable'}
           animate={state.snapshot?.settings?.layout?.animate !== false}
           colorful={state.snapshot?.settings?.layout?.colorfulEdges !== false}
           edgeWidth={state.snapshot?.settings?.layout?.edgeWidth ?? 1.35}
+          mode3d={mode === '3d'}
           selectedId={state.node?.id || null}
           highlight={highlight}
           highlightKey={highlightKey}
           onSelect={(node) => actions.selectNode(node?.id || null)}
           compact={props.compact}
         />
+        {mode === 'split' ? (
+          <>
+            <div className="ari-split-divider" aria-hidden />
+            <GraphCanvas
+              key={`b-${fitToken}`}
+              graph={graph}
+              direction={state.snapshot?.settings?.layout?.direction || 'RIGHT'}
+              density={state.snapshot?.settings?.layout?.density || 'comfortable'}
+              animate={state.snapshot?.settings?.layout?.animate !== false}
+              colorful={state.snapshot?.settings?.layout?.colorfulEdges !== false}
+              edgeWidth={state.snapshot?.settings?.layout?.edgeWidth ?? 1.35}
+              mode3d
+              selectedId={state.node?.id || null}
+              highlight={highlight}
+              highlightKey={highlightKey}
+              onSelect={(node) => actions.selectNode(node?.id || null)}
+              compact={props.compact}
+            />
+          </>
+        ) : null}
       </div>
       {busy ? (
         <div className="ari-ai-panel">

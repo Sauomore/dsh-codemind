@@ -27,6 +27,7 @@ export type FlowNode = {
   height?: number
   draggable?: boolean
   selected?: boolean
+  zIndex?: number
 }
 
 export type FlowEdge = {
@@ -451,6 +452,42 @@ function layoutLanes(graph: Graph, opts: { draggable: boolean; animated: boolean
   return { nodes, edges, height: y }
 }
 
+/**
+ * 3D 投影：按"列"给每个节点一个深度，越靠左越远，
+ * 然后沿 45° 方向做等轴测位移 —— 越远的节点往左上缩（并压暗），近的更大更亮。
+ * 投影之后重新布线，所以线仍然贴着节点，不会漂。
+ */
+function project3d(nodes: FlowNode[]) {
+  const columns = [...new Set(nodes.map((n) => Math.round(n.position.x / 140)))].sort((a, b) => a - b)
+  const depthOf = new Map(columns.map((value, index) => [value, columns.length - 1 - index]))
+  const maxDepth = Math.max(1, columns.length - 1)
+  for (const node of nodes) {
+    const depth = depthOf.get(Math.round(node.position.x / 140)) ?? 0
+    // 越远：越靠左上、稍微放大（近大远小）
+    node.position = {
+      x: node.position.x - depth * 26,
+      y: node.position.y - depth * 17,
+    }
+    const t = depth / maxDepth
+    node.data = { ...node.data, depth, scale: 1 + t * 0.06, far: t }
+    node.zIndex = -depth
+  }
+  return nodes
+}
+
+function placementsOf(nodes: FlowNode[]) {
+  const placements = new Map<string, { x: number; y: number; w: number; h: number }>()
+  for (const node of nodes) {
+    placements.set(node.id, {
+      x: node.position.x,
+      y: node.position.y,
+      w: (node.width as number) || NODE_W,
+      h: (node.height as number) || NODE_H,
+    })
+  }
+  return placements
+}
+
 export function computeLayout(graph: Graph, opts: {
   direction: 'RIGHT' | 'DOWN'
   density: 'compact' | 'comfortable'
@@ -459,6 +496,7 @@ export function computeLayout(graph: Graph, opts: {
   compact?: boolean
   colorful?: boolean
   edgeWidth?: number
+  mode3d?: boolean
 }) {
   const highlight = opts.highlight ?? new Set<string>()
   const base = {
@@ -469,13 +507,20 @@ export function computeLayout(graph: Graph, opts: {
     colorful: opts.colorful !== false,
     edgeWidth: opts.edgeWidth ?? 1.35,
   }
-  if (graph.view === 'overview') {
-    return layoutRows(graph, base)
+  const build = () => {
+    if (graph.view === 'overview') return layoutRows(graph, base)
+    if (graph.view === 'flow') return layoutLanes(graph, base)
+    return layoutDagre(graph, { ...base, direction: opts.direction, density: opts.density })
   }
-  if (graph.view === 'flow') {
-    return layoutLanes(graph, base)
-  }
-  return layoutDagre(graph, { ...base, direction: opts.direction, density: opts.density })
+  const result = build()
+  if (!opts.mode3d) return result
+
+  // 先投影，再按投影后的坐标重新布线（否则线还停在 2D 位置，会从节点上"漂开"）
+  const nodes = project3d(result.nodes)
+  const placements = placementsOf(nodes)
+  const alive = new Set(nodes.map((n) => n.id))
+  const usable = graph.edges.filter((e) => alive.has(e.source) && alive.has(e.target))
+  return { nodes, edges: routeAll(graph, base, placements, usable), height: result.height }
 }
 
 /** 节点在分组里的颜色索引，供逻辑视图的图例使用。 */

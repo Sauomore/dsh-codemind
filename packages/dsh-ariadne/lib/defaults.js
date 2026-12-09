@@ -124,6 +124,8 @@ export const DEFAULT_SETTINGS = {
     colorfulEdges: true,
     /** 连线粗细（1 = 细，2 = 粗）。 */
     edgeWidth: 1.35,
+    /** 2d = 平面；3d = 等轴测立体；split = 左右并排各一半 */
+    mode: '2d',
   },
   /** auto = 跟随宿主语言。 */
   locale: 'auto',

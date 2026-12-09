@@ -6,7 +6,7 @@ export type Settings = {
   analysis: { maxFiles: number; maxFileBytes: number; include: string[]; exclude: string[]; python: boolean }
   autoAnalyze: 'onOpen' | 'manual' | 'watch'
   ai: { enabled: boolean; provider: string | null; model: string | null; scope: 'view' | 'module' }
-  layout: { direction: 'RIGHT' | 'DOWN'; density: 'compact' | 'comfortable'; animate: boolean; colorfulEdges?: boolean; edgeWidth?: number }
+  layout: { direction: 'RIGHT' | 'DOWN'; density: 'compact' | 'comfortable'; animate: boolean; colorfulEdges?: boolean; edgeWidth?: number; mode?: '2d' | '3d' | 'split' }
   locale: 'auto' | 'zh' | 'en'
   atlasDir: string
   lastProject: string | null

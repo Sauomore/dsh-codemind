@@ -519,6 +519,32 @@
   display: none;
 }
 
+/* 并排模式：左 2D / 右 3D，各占一半，中间一条分隔线 */
+.ari-canvas[data-split='1'] {
+  display: grid;
+  grid-template-columns: 1fr 1px 1fr;
+}
+
+.ari-canvas[data-split='1'] > .react-flow {
+  min-width: 0;
+}
+
+.ari-split-divider {
+  background: var(--ari-border);
+}
+
+/* 3D 模式：节点做出厚度与投影，连线也带一点阴影 */
+.ari-flow-3d .ari-node {
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.35),
+    0 7px 16px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.ari-flow-3d .react-flow__edge path {
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+}
+
 .ari-legend {
   display: flex;
   align-items: center;

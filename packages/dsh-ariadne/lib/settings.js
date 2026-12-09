@@ -33,6 +33,7 @@ export function sanitize(input) {
   s.layout.animate = s.layout.animate !== false
   s.layout.colorfulEdges = s.layout.colorfulEdges !== false
   s.layout.edgeWidth = clamp(Number(s.layout.edgeWidth) || DEFAULT_SETTINGS.layout.edgeWidth, 0.8, 3)
+  if (!['2d', '3d', 'split'].includes(s.layout.mode)) s.layout.mode = '2d'
   if (!['auto', 'zh', 'en'].includes(s.locale)) s.locale = 'auto'
   if (!['view', 'module'].includes(s.ai?.scope)) s.ai.scope = 'view'
   s.ai.enabled = s.ai.enabled !== false

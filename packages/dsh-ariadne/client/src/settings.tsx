@@ -140,6 +140,17 @@ export function SettingsSection(props: { state: State; tr: (k: string) => string
             onChange={(value) => save({ layout: { colorfulEdges: value } })}
           />
         </Row>
+        <Row label={tr('setMode')} hint={tr('setModeHint')}>
+          <Segmented
+            value={settings.layout.mode || '2d'}
+            options={[
+              { id: '2d', label: tr('setMode2d') },
+              { id: '3d', label: tr('setMode3d') },
+              { id: 'split', label: tr('setModeSplit') },
+            ]}
+            onChange={(value) => save({ layout: { mode: value } })}
+          />
+        </Row>
         <Row label={tr('setEdgeWidth')} hint={tr('setEdgeWidthHint')}>
           <Segmented
             value={String(settings.layout.edgeWidth ?? 1.35)}
