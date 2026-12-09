@@ -10,6 +10,7 @@ export const LAYER_W = 156
 export const LAYER_H = 36
 
 type Dim = { w: number; h: number }
+type Pt = { x: number; y: number }
 
 function dimOf(node: any): Dim {
   if (node?.meta?.isLayer) return { w: LAYER_W, h: LAYER_H }
@@ -69,62 +70,107 @@ const EDGE_COLORS: Record<string, string> = {
   feeds: 'var(--ari-k-data)',
 }
 
-function toFlowEdge(edge: any, opts: { animated: boolean; highlight: Set<string> }): FlowEdge {
+function toFlowEdge(edge: any, opts: { animated: boolean; highlight: Set<string>; colorful?: boolean; edgeWidth?: number }): FlowEdge {
   const ai = !!edge.ai
   const dim = opts.highlight.size > 0 && !(opts.highlight.has(edge.source) && opts.highlight.has(edge.target))
-  const color = ai ? 'var(--ari-accent)' : (EDGE_COLORS[String(edge.kind || '')] || 'var(--ari-border-strong)')
+  const neutral = 'var(--ari-border-strong)'
+  const colored = EDGE_COLORS[String(edge.kind || '')] || neutral
+  // 彩色模式：按关系类型上色，一眼区分渲染 / 调用 / 数据；关掉则统一中性灰，只靠走向读图
+  const color = ai ? 'var(--ari-accent)' : (opts.colorful === false ? neutral : colored)
+  const width = Math.min(3, Math.max(0.8, opts.edgeWidth ?? 1.35))
   return {
     id: edge.id,
     source: edge.source,
     target: edge.target,
     type: 'ariOrtho',
     animated: opts.animated && ai,
-    markerEnd: { type: 'arrowclosed', width: 9, height: 9, color },
-    style: { stroke: color, strokeWidth: 1.35, opacity: dim ? 0.08 : 0.72 },
+    // 箭头别比线粗太多，否则喧宾夺主
+    markerEnd: { type: 'arrowclosed', width: 6.5, height: 6.5, color },
+    style: { stroke: color, strokeWidth: width, opacity: dim ? 0.08 : 0.85 },
     data: { label: edge.label, kind: edge.kind },
   } as FlowEdge
+}
+
+/**
+ * 强制正交：任何一段斜线都拆成"先水平后竖直"两个直角段。
+ * 这是最后一道保险——不管上游（扇出、绕行、桥）怎么拼，到画布上都不会出现斜线。
+ */
+function orthogonalize(path: string): string {
+  const tokens = path.match(/[MLA][^MLA]*/g) || []
+  if (tokens.length < 2) return path
+  const nums = (token: string) => (token.match(/-?\d+(?:\.\d+)?/g) || []).map(Number)
+  const fmt = (v: number) => (Math.round(v * 10) / 10).toString()
+  const out: string[] = []
+  let cursor: Pt | null = null
+  for (const token of tokens) {
+    const v = nums(token)
+    if (token[0] === 'M') {
+      cursor = { x: v[0], y: v[1] }
+      out.push(`M${fmt(cursor.x)} ${fmt(cursor.y)}`)
+      continue
+    }
+    if (token[0] === 'A') {
+      out.push(token)
+      cursor = { x: v[5] ?? cursor?.x ?? 0, y: v[6] ?? cursor?.y ?? 0 }
+      continue
+    }
+    const next = { x: v[0], y: v[1] }
+    if (cursor && Math.abs(cursor.x - next.x) > 0.6 && Math.abs(cursor.y - next.y) > 0.6) {
+      // 斜线：先走到 (next.x, cursor.y)，再下去
+      out.push(`L${fmt(next.x)} ${fmt(cursor.y)}`)
+    }
+    out.push(`L${fmt(next.x)} ${fmt(next.y)}`)
+    cursor = next
+  }
+  return out.join('')
 }
 
 /**
  * 扇出改写：同一个节点、同一侧出去的多条线，起点完全相同。
  * 原样画出来就是若干条完全重合的线（实测占水平重叠的 60%）。
  * 这里把每条线的第一段引线按顺序铺开成平行束——就是电路图里从同一引脚出来的总线。
+ *
+ * 关键：只在引线末端加一个"小台阶"，路径必须保持**全直角**。
+ * 之前直接平移前两个点，会把直角变成斜线，看起来就是"莫名其妙弯折"。
  */
-function fanOut(path: string, index: number, count: number, from: string, gap = 9): string {
+function fanOut(path: string, index: number, count: number, gap = 9): string {
   if (count <= 1 || index < 0) return path
   const tokens = path.match(/[MLA][^MLA]*/g) || []
-  if (tokens.length < 2) return path
+  if (tokens.length < 3) return path
   const nums = (token: string) => (token.match(/-?\d+(?:\.\d+)?/g) || []).map(Number)
   const offset = (index - (count - 1) / 2) * gap
+  if (!Math.abs(offset)) return path
   const fmt = (v: number) => (Math.round(v * 10) / 10).toString()
 
-  // 起点与第一个拐点决定引线是水平还是竖直
-  const first = nums(tokens[0])
-  const second = nums(tokens[1])
-  const start = { x: first[0], y: first[1] }
-  const next = { x: second[0], y: second[1] }
-  const horizontal = Math.abs(start.y - next.y) < 0.5
+  const start = { x: nums(tokens[0])[0], y: nums(tokens[0])[1] }
+  const stub = { x: nums(tokens[1])[0], y: nums(tokens[1])[1] }
+  const third = { x: nums(tokens[2])[0], y: nums(tokens[2])[1] }
+  const horizontal = Math.abs(start.y - stub.y) < 0.5
 
-  const out: string[] = [`M${fmt(start.x)} ${fmt(start.y)}`]
-  for (let i = 1; i < tokens.length; i++) {
+  const out: string[] = [`M${fmt(start.x)} ${fmt(start.y)}`, `L${fmt(stub.x)} ${fmt(stub.y)}`]
+  if (horizontal) {
+    // 台阶：竖直挪 offset，再沿新的 y 继续走；第三个点同步平移，保持直角
+    out.push(`L${fmt(stub.x)} ${fmt(stub.y + offset)}`)
+    out.push(`L${fmt(third.x)} ${fmt(third.y + offset)}`)
+  } else {
+    out.push(`L${fmt(stub.x + offset)} ${fmt(stub.y)}`)
+    out.push(`L${fmt(third.x + offset)} ${fmt(third.y)}`)
+  }
+  for (let i = 3; i < tokens.length; i++) {
     const token = tokens[i]
-    const v = nums(token)
     if (token[0] === 'A') {
       out.push(token)
       continue
     }
-    let p = { x: v[0], y: v[1] }
-    // 只偏移前两个点：出口和拐点，后面的点保持原样
-    if (i <= 2) p = horizontal ? { x: p.x, y: p.y + offset } : { x: p.x + offset, y: p.y }
-    out.push(`${token[0]}${fmt(p.x)} ${fmt(p.y)}`)
+    const v = nums(token)
+    out.push(`${token[0]}${fmt(v[0])} ${fmt(v[1])}`)
   }
-  void from
-  // 第一段引线要连到偏移后的点：把 M 之后的第一个点替换成偏移终点
   return out.join('')
 }
+
 function routeAll(
   graph: Graph,
-  opts: { animated: boolean; highlight: Set<string> },
+  opts: { animated: boolean; highlight: Set<string>; colorful?: boolean; edgeWidth?: number },
   placements: Map<string, { x: number; y: number; w: number; h: number }>,
   edges: { id: string; source: string; target: string }[],
 ) {
@@ -178,14 +224,14 @@ function routeAll(
     const fan = fanIndex.get(e.id)
     let path = route?.path || ''
     if (route && fan) {
-      const fanned = fanOut(route.path, fan.index, fan.count, e.source)
+      const fanned = fanOut(route.path, fan.index, fan.count)
       // 扇出可能把线推出安全区：变差了就退回原路径
       if (fanned && hitsOf(fanned, rects, e.source, e.target) <= hitsOf(path, rects, e.source, e.target)) {
         path = fanned
       }
     }
     // 路径必须放进 data.path：自定义边组件读的是 props.data，不是 props.path
-    flow.data = { ...(flow.data || {}), path: path || '', layoutKey }
+    flow.data = { ...(flow.data || {}), path: path ? orthogonalize(path) : '', layoutKey }
     return flow
   })
 }
@@ -227,7 +273,7 @@ function pickHandles(a?: { x: number; y: number }, b?: { x: number; y: number },
 
 
 /** 总览：四行分层。 */
-function layoutRows(graph: Graph, opts: { draggable: boolean; animated: boolean; highlight: Set<string>; compact: boolean }) {
+function layoutRows(graph: Graph, opts: { draggable: boolean; animated: boolean; highlight: Set<string>; compact: boolean; colorful?: boolean; edgeWidth?: number }) {
   const rows = ['entry', 'ui', 'logic', 'data']
   const byRow = new Map<string, any[]>()
   const labels = new Map<string, any>()
@@ -272,7 +318,7 @@ function layoutRows(graph: Graph, opts: { draggable: boolean; animated: boolean;
  * 只要求“没有入边的节点先出现在左侧”（源头左置），出口节点可以落在上方、下方或右侧——
  * 强行全部左对齐会把出口挤成一长条，线就只好绕来绕去互相压住。
  */
-function layoutDagre(graph: Graph, opts: { draggable: boolean; animated: boolean; highlight: Set<string>; direction: 'RIGHT' | 'DOWN'; density: 'compact' | 'comfortable' }) {
+function layoutDagre(graph: Graph, opts: { draggable: boolean; animated: boolean; highlight: Set<string>; direction: 'RIGHT' | 'DOWN'; density: 'compact' | 'comfortable'; colorful?: boolean; edgeWidth?: number }) {
   const g = new dagre.graphlib.Graph({ multigraph: true, compound: false })
   const compact = opts.density === 'compact'
   const horizontal = opts.direction === 'RIGHT'
@@ -376,7 +422,7 @@ function layoutDagre(graph: Graph, opts: { draggable: boolean; animated: boolean
  * 流程：每条链一行（车道布局）。
  * 流程本来就是“一条线走到底”，挤进同一张 dagre 会让不同链的节点交错、连线绕来绕去。
  */
-function layoutLanes(graph: Graph, opts: { draggable: boolean; animated: boolean; highlight: Set<string>; compact: boolean }) {
+function layoutLanes(graph: Graph, opts: { draggable: boolean; animated: boolean; highlight: Set<string>; compact: boolean; colorful?: boolean; edgeWidth?: number }) {
   const lanes = new Map<string, { node: any; step: number }[]>()
   for (const node of graph.nodes) {
     const key = String(node.chain || (node.meta as any)?.chain || '主流程')
@@ -411,6 +457,8 @@ export function computeLayout(graph: Graph, opts: {
   animate: boolean
   highlight?: Set<string>
   compact?: boolean
+  colorful?: boolean
+  edgeWidth?: number
 }) {
   const highlight = opts.highlight ?? new Set<string>()
   const base = {
@@ -418,6 +466,8 @@ export function computeLayout(graph: Graph, opts: {
     animated: opts.animate,
     highlight,
     compact: !!opts.compact,
+    colorful: opts.colorful !== false,
+    edgeWidth: opts.edgeWidth ?? 1.35,
   }
   if (graph.view === 'overview') {
     return layoutRows(graph, base)

@@ -285,6 +285,8 @@ export function OverviewPage(props: { state: State; actions: Actions; tr: (k: st
               direction={state.snapshot?.settings?.layout?.direction || 'RIGHT'}
               density={state.snapshot?.settings?.layout?.density || 'comfortable'}
               animate={state.snapshot?.settings?.layout?.animate !== false}
+              colorful={state.snapshot?.settings?.layout?.colorfulEdges !== false}
+              edgeWidth={state.snapshot?.settings?.layout?.edgeWidth ?? 1.35}
               selectedId={state.node?.id || null}
               highlight={new Set<string>()}
               highlightKey=""
@@ -419,6 +421,8 @@ export function GraphPage(props: {
           direction={state.snapshot?.settings?.layout?.direction || 'RIGHT'}
           density={state.snapshot?.settings?.layout?.density || 'comfortable'}
           animate={state.snapshot?.settings?.layout?.animate !== false}
+          colorful={state.snapshot?.settings?.layout?.colorfulEdges !== false}
+          edgeWidth={state.snapshot?.settings?.layout?.edgeWidth ?? 1.35}
           selectedId={state.node?.id || null}
           highlight={highlight}
           highlightKey={highlightKey}

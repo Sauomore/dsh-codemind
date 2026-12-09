@@ -120,6 +120,10 @@ export const DEFAULT_SETTINGS = {
     direction: 'RIGHT',
     density: 'comfortable',
     animate: true,
+    /** 连线是否按关系类型上色；关掉就统一成中性灰，靠位置区分。 */
+    colorfulEdges: true,
+    /** 连线粗细（1 = 细，2 = 粗）。 */
+    edgeWidth: 1.35,
   },
   /** auto = 跟随宿主语言。 */
   locale: 'auto',

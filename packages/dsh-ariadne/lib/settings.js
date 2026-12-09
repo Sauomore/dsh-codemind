@@ -31,6 +31,8 @@ export function sanitize(input) {
   if (!['RIGHT', 'DOWN'].includes(s.layout?.direction)) s.layout.direction = 'RIGHT'
   if (!['compact', 'comfortable'].includes(s.layout?.density)) s.layout.density = 'comfortable'
   s.layout.animate = s.layout.animate !== false
+  s.layout.colorfulEdges = s.layout.colorfulEdges !== false
+  s.layout.edgeWidth = clamp(Number(s.layout.edgeWidth) || DEFAULT_SETTINGS.layout.edgeWidth, 0.8, 3)
   if (!['auto', 'zh', 'en'].includes(s.locale)) s.locale = 'auto'
   if (!['view', 'module'].includes(s.ai?.scope)) s.ai.scope = 'view'
   s.ai.enabled = s.ai.enabled !== false

@@ -86,23 +86,25 @@ function Inner(props: {
   direction: 'RIGHT' | 'DOWN'
   density: 'compact' | 'comfortable'
   animate: boolean
+  colorful: boolean
+  edgeWidth: number
   selectedId: string | null
   highlight: Set<string>
   highlightKey: string
   onSelect: (node: any) => void
   compact?: boolean
 }) {
-  const { graph, direction, density, animate, selectedId, highlight, highlightKey, onSelect } = props
+  const { graph, direction, density, animate, colorful, edgeWidth, selectedId, highlight, highlightKey, onSelect } = props
   const { fitView } = useReactFlow()
   const [nodes, setNodes] = React.useState<FlowNode[]>([])
   const [edges, setEdges] = React.useState<FlowEdge[]>([])
 
   // 只有“换了内容/换了布局参数”才重新布局；generatedAt 由 Host 在重建视图时刷新
-  const layoutKey = `${graph.view}:${graph.generatedAt || 0}:${graph.nodes.length}:${graph.edges.length}:${direction}:${density}`
+  const layoutKey = `${graph.view}:${graph.generatedAt || 0}:${graph.nodes.length}:${graph.edges.length}:${direction}:${density}:${colorful}:${edgeWidth}`
 
   React.useEffect(() => {
     const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
-    const result = computeLayout(graph, { direction, density, animate, highlight: new Set<string>() })
+    const result = computeLayout(graph, { direction, density, animate, colorful, edgeWidth, highlight: new Set<string>() })
     setNodes(result.nodes)
     setEdges(result.edges)
     const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt

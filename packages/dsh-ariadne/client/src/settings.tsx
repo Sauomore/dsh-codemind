@@ -134,6 +134,23 @@ export function SettingsSection(props: { state: State; tr: (k: string) => string
         <Row label={tr('setAnimate')} hint={tr('setAnimateHint')}>
           <Switch checked={settings.layout.animate !== false} onChange={(value) => save({ layout: { animate: value } })} />
         </Row>
+        <Row label={tr('setColorful')} hint={tr('setColorfulHint')}>
+          <Switch
+            checked={settings.layout.colorfulEdges !== false}
+            onChange={(value) => save({ layout: { colorfulEdges: value } })}
+          />
+        </Row>
+        <Row label={tr('setEdgeWidth')} hint={tr('setEdgeWidthHint')}>
+          <Segmented
+            value={String(settings.layout.edgeWidth ?? 1.35)}
+            options={[
+              { id: '1', label: tr('setThin') },
+              { id: '1.35', label: tr('setNormal') },
+              { id: '2', label: tr('setThick') },
+            ]}
+            onChange={(value) => save({ layout: { edgeWidth: Number(value) } })}
+          />
+        </Row>
       </div>
 
       <div className="ari-group">
