@@ -129,6 +129,11 @@ export function DetailDrawer(props: {
                 <span style={{ fontSize: 11, color: 'var(--ari-text-3)' }}>支持 Markdown</span>
               </div>
             </>
+          ) : busy ? (
+            <div className="ari-note-pending">
+              <span className="ari-spinner" />
+              {tr('interpreting')}（第一次会跳过不支持的模型，可能要十几秒）
+            </div>
           ) : (
             <>
               {noteText.trim()

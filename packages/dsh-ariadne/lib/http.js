@@ -2,7 +2,7 @@
 //   POST /ariadne/rpc      — 页面与 Host 的命令通道
 //   GET  /ariadne/events   — SSE：扫描进度、状态、AI 聚焦
 //   GET  /ariadne/health   — 自检
-import { interpret, listProviders, resolveModel } from './llm.js'
+import { interpret, listProviders, probeStream, resolveModel } from './llm.js'
 import { VIEW_IDS } from './defaults.js'
 import { cacheDir } from './fsx.js'
 import fs from 'node:fs/promises'
@@ -129,7 +129,8 @@ function makeDispatcher(ctx, app) {
           request = { kind: 'view', graph }
         }
         const result = await interpret(ctx, settings, request)
-        if (body.save !== false) {
+        // 只有拿到非空正文才落盘：空结果覆盖已保存的注解/图说明等于删数据
+        if (body.save !== false && result.text && result.text.trim()) {
           const viewId = VIEW_IDS.includes(body.view) ? body.view : null
           await app.mutateOverlay((overlay) => {
             if (body.nodeId) {
@@ -143,6 +144,12 @@ function makeDispatcher(ctx, app) {
         }
         return result
       }
+      case 'llm-probe':
+        return probeStream(ctx, app.settings.get(), body.prompt, {
+          provider: body.provider,
+          model: body.model,
+          reasoningEffort: body.reasoningEffort,
+        })
       case 'reset': {
         const p = app.active()
         if (!p) throw new Error('还没有选择项目')

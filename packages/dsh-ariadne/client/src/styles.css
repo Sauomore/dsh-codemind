@@ -598,15 +598,16 @@
   pointer-events: none;
 }
 
-/* 四向连接点只用来定出线位置，不显示也不能拖出连线 */
+/* 四向连接点只用来给边定锚点：不可见、不可点、不可拖，但必须存在 */
 .ari-handle {
-  opacity: 0;
-  pointer-events: none;
-  width: 1px;
-  height: 1px;
-  min-width: 0;
-  min-height: 0;
-  border: 0;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  width: 1px !important;
+  height: 1px !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
 }
 
 .ari-node-bar {
@@ -924,6 +925,43 @@
   font-size: 12px;
   color: var(--ari-text-3);
   padding: 8px 0;
+}
+
+/* 图下方的 AI 解读面板 */
+.ari-ai-panel {
+  border-top: 0.5px solid var(--ari-border);
+  padding: 12px 16px;
+  max-height: 240px;
+  overflow: auto;
+  background: var(--ari-layer);
+}
+
+.ari-inline .ari-ai-panel {
+  max-height: 150px;
+}
+
+/* 等待模型时的占位：有转圈、有文字，不会让人以为“点了没反应” */
+.ari-note-pending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  font-size: 12px;
+  color: var(--ari-text-3);
+}
+
+.ari-spinner {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 1.5px solid var(--ari-border-strong);
+  border-top-color: var(--ari-accent);
+  animation: ari-spin 0.7s linear infinite;
+}
+
+@keyframes ari-spin {
+  to { transform: rotate(360deg); }
 }
 
 .ari-note-text {

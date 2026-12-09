@@ -441,9 +441,12 @@ export class AriadneStore {
       // 节点级解读不落盘（由用户在抽屉里决定要不要保存）；视图级解读是“图说明”，直接存进 overlay
       const save = target.nodeId ? false : true
       const result = await rpc<{ text: string; model: { provider: string; model: string } }>('interpret', { ...target, save })
+      const text = String(result?.text ?? '').trim()
+      // 空结果不能覆盖已有内容，否则界面上看起来就是“点了以后框消失了”
+      if (!text) throw new Error('模型返回了空内容，已保留原有解读')
       const key = target.nodeId ? `node:${target.nodeId}` : `view:${target.view}`
-      this.update({ aiText: { ...this.state.aiText, [key]: result.text }, busy: false })
-      return result.text
+      this.update({ aiText: { ...this.state.aiText, [key]: text }, busy: false })
+      return text
     } catch (error: any) {
       this.update({ busy: false, error: String(error?.message ?? error) })
       return null

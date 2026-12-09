@@ -426,9 +426,23 @@ export function GraphPage(props: {
           compact={props.compact}
         />
       </div>
-      {aiText ? (
-        <div style={{ borderTop: '0.5px solid var(--ari-border)', padding: '12px 16px', maxHeight: props.compact ? 140 : 220, overflow: 'auto', background: 'var(--ari-layer)' }}>
+      {busy ? (
+        <div className="ari-ai-panel">
           <div className="ari-section-title">{tr('aiCard')}</div>
+          <div className="ari-note-pending">
+            <span className="ari-spinner" />
+            {tr('interpreting')}（第一次会跳过不支持的模型，可能要十几秒）
+          </div>
+        </div>
+      ) : aiText ? (
+        <div className="ari-ai-panel">
+          <div className="ari-section-title" style={{ display: 'flex', alignItems: 'center' }}>
+            {tr('aiCard')}
+            <span style={{ flex: 1 }} />
+            <span style={{ fontSize: 10.5, color: 'var(--ari-text-3)', fontWeight: 400 }}>
+              {graph.viewSummary ? '已保存到 overlay.json' : '本次会话生成 · 未保存'}
+            </span>
+          </div>
           <Markdown text={aiText} compact />
         </div>
       ) : null}

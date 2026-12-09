@@ -2,12 +2,63 @@
 // 只用于“一键解读”这种辅助请求，不参与会话本身。
 function pickChunkText(chunk) {
   if (!chunk || typeof chunk !== 'object') return ''
-  if (chunk.kind === 'text-delta' || chunk.type === 'text-delta') {
+  const kind = chunk.kind || chunk.type
+  if (kind === 'text-delta' || kind === 'text') {
     if (typeof chunk.text === 'string') return chunk.text
     if (typeof chunk.delta === 'string') return chunk.delta
   }
-  if (chunk.kind === 'text' && typeof chunk.text === 'string') return chunk.text
+  if (kind === 'reasoning-delta' || kind === 'reasoning') return ''
   return ''
+}
+
+/**
+ * 诊断用：原样跑一次流，回报每个分片的类型与正文长度。
+ * 排查“解读返回空”这类问题时，不需要靠猜 provider 吐了什么。
+ */
+export async function probeStream(ctx, settings, prompt = '用一句话说明什么是依赖注入。', override = {}) {
+  const model = override.provider && override.model
+    ? { provider: override.provider, model: override.model, source: 'probe', reasoningEffort: override.reasoningEffort }
+    : await resolveModel(ctx, settings)
+  if (!model) return { ok: false, error: '没有可用模型' }
+  const llm = ctx.get?.('llm') || ctx.llm
+  if (!llm?.stream) return { ok: false, error: '没有 llm 服务' }
+  const counts = {}
+  const samples = []
+  let text = ''
+  let reasoning = ''
+  let failure = null
+  const startedAt = Date.now()
+  try {
+    for await (const chunk of llm.stream({
+      provider: model.provider,
+      model: model.model,
+      ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}),
+      messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+    })) {
+      const kind = String(chunk?.type || chunk?.kind || 'unknown')
+      counts[kind] = (counts[kind] || 0) + 1
+      if (samples.length < 6) samples.push({ kind, keys: Object.keys(chunk || {}).slice(0, 8) })
+      if (kind === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
+      if (kind === 'reasoning-delta' && typeof chunk.text === 'string') reasoning += chunk.text
+      if (kind === 'finish') {
+        failure = chunk.failure || null
+        break
+      }
+    }
+  } catch (error) {
+    return { ok: false, model, error: String(error?.message ?? error), counts, samples }
+  }
+  return {
+    ok: true,
+    model,
+    ms: Date.now() - startedAt,
+    counts,
+    samples,
+    textChars: text.length,
+    reasoningChars: reasoning.length,
+    textHead: text.slice(0, 160),
+    failure,
+  }
 }
 
 function modelInfo(m) {
@@ -67,6 +118,51 @@ export async function resolveModel(ctx, settings) {
   return null
 }
 
+/** 已知对“纯文本补全”不可用的 provider：调用会成功但返回空流。 */
+const KNOWN_EMPTY = new Set()
+
+/**
+ * 依次尝试候选模型，直到有一个真的吐出正文。
+ * 有些 provider（比如只支持工具调用的 plan 通道）会返回 success 但内容为空，
+ * 这种情况下必须换下一个，而不是把空字符串当成解读结果返回。
+ */
+export async function interpretWithFallback(ctx, settings, request, runners) {
+  const primary = await resolveModel(ctx, settings)
+  const candidates = []
+  if (primary) candidates.push(primary)
+  for (const provider of await listProviders(ctx)) {
+    if (provider.models.length === 0) continue
+    if (primary && provider.id === primary.provider) {
+      // 同一个 provider 换一个模型也值得试
+      for (const model of provider.models) {
+        if (model.id !== primary.model) candidates.push({ provider: provider.id, model: model.id, source: 'fallback' })
+      }
+      continue
+    }
+    for (const model of provider.models) candidates.push({ provider: provider.id, model: model.id, source: 'fallback' })
+  }
+  let lastError = null
+  for (const candidate of candidates) {
+    if (KNOWN_EMPTY.has(`${candidate.provider}/${candidate.model}`)) continue
+    try {
+      const result = await runners(candidate)
+      if (result?.text && result.text.trim()) return { ...result, model: candidate }
+    } catch (error) {
+      lastError = error
+      const code = error?.code
+      if (code === 'EMPTY_COMPLETION') KNOWN_EMPTY.add(`${candidate.provider}/${candidate.model}`)
+      // 认证/限流类错误：换下一个候选
+      if (code === 'EMPTY_COMPLETION' || code === 'NO_MODEL' || code === 'NO_LLM') continue
+      // 其它错误（网络、限流）也继续尝试，但记下来
+      continue
+    }
+  }
+  if (lastError) throw lastError
+  const error = new Error('所有可用模型都没有返回正文，请在设置里换一个模型')
+  error.code = 'NO_USABLE_MODEL'
+  throw error
+}
+
 const SYSTEM_PROMPT = `你是一个代码阅读向导。用户拿到一个自己没写过的项目（可能是 AI 生成的），需要快速理解它怎么运转。
 你要用简体中文、面向“能看懂代码但没时间读”的工程师，写出可以直接贴在页面上的解读。
 规则：
@@ -110,15 +206,10 @@ function nodeDigest(detail) {
 
 /**
  * 生成一段解读。
+ * 会自动跳过“返回成功但正文为空”的 provider（例如只支持工具调用的 plan 通道）。
  * @returns {Promise<{text:string, model:{provider:string,model:string,source:string}}>}
  */
 export async function interpret(ctx, settings, request) {
-  const model = await resolveModel(ctx, settings)
-  if (!model) {
-    const error = new Error('没有可用的模型：请先在设置里指定 provider/model，或确认 DSH 已配置默认模型')
-    error.code = 'NO_MODEL'
-    throw error
-  }
   const llm = ctx.get?.('llm') || ctx.llm
   if (!llm?.stream) {
     const error = new Error('当前 Harness 没有提供 llm 服务')
@@ -130,7 +221,13 @@ export async function interpret(ctx, settings, request) {
     ? `请解读这个代码节点，说明它在系统里的位置、职责，以及建议的阅读顺序。`
     : `请解读这张图，说明它呈现的系统运转方式、关键路径，以及从哪里开始读。`
 
+  return interpretWithFallback(ctx, settings, request, (candidate) => runOnce(ctx, llm, candidate, ask, target))
+}
+
+async function runOnce(ctx, llm, model, ask, target) {
   let text = ''
+  let reasoning = ''
+  let chunks = 0
   const stream = llm.stream({
     provider: model.provider,
     model: model.model,
@@ -141,15 +238,34 @@ export async function interpret(ctx, settings, request) {
     ],
   })
   for await (const chunk of stream) {
-    if (chunk?.kind === 'finish') {
+    chunks++
+    const kind = chunk?.type || chunk?.kind
+    if (kind === 'finish') {
       if (chunk.failure) {
-        const error = new Error(`模型调用失败：${chunk.failure.code || 'UNKNOWN'}`)
+        const error = new Error(`模型调用失败：${chunk.failure.code || chunk.failure.message || 'UNKNOWN'}`)
         error.code = chunk.failure.code
         throw error
       }
       break
     }
+    // 有的模型会先吐一大段 reasoning；那部分不能当正文，但要在“只有 reasoning 没有正文”时能说清楚
+    if (kind === 'reasoning-delta') {
+      reasoning += typeof chunk.text === 'string' ? chunk.text : ''
+      continue
+    }
     text += pickChunkText(chunk)
   }
-  return { text: text.trim(), model }
+  const trimmed = text.trim()
+  if (!trimmed) {
+    // 空结果绝不能当成“解读成功”返回：上层会拿它去覆盖已保存的注解。
+    const error = new Error(
+      reasoning.trim()
+        ? '模型只返回了推理过程、没有给出正文（可能是这个 provider 的 reasoning 模式不支持纯文本输出）'
+        : `模型没有返回内容（收到 ${chunks} 个分片）`,
+    )
+    error.code = 'EMPTY_COMPLETION'
+    error.chunks = chunks
+    throw error
+  }
+  return { text: trimmed, model, chunks, reasoningChars: reasoning.length }
 }

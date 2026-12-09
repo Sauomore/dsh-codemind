@@ -8,6 +8,8 @@ import {
   BackgroundVariant,
   Controls,
   MiniMap,
+  Handle,
+  Position,
   applyNodeChanges,
   useReactFlow,
 } from '@xyflow/react'
@@ -39,6 +41,15 @@ const KindNode = React.memo(function KindNode(props: any) {
         </div>
         {node.sub ? <span className="ari-node-sub">{node.sub}</span> : null}
       </div>
+      {/*
+        这四个 Handle 必须保留：React Flow 靠节点的 handle 边界来算边的锚点，
+        没有 handle 的节点，边会被当成“找不到端点”而不渲染（线就直接消失了）。
+        我们自己的 path 覆盖了连线形状，所以它们只需要存在、不可见、不可拖。
+      */}
+      <Handle id="l" type="target" position={Position.Left} className="ari-handle" isConnectable={false} />
+      <Handle id="r" type="source" position={Position.Right} className="ari-handle" isConnectable={false} />
+      <Handle id="t" type="target" position={Position.Top} className="ari-handle" isConnectable={false} />
+      <Handle id="b" type="source" position={Position.Bottom} className="ari-handle" isConnectable={false} />
     </div>
   )
 })
