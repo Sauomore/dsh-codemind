@@ -215,8 +215,13 @@ function routeAround(
     }
     ys.add(Math.min(a.y, b.y) - 30 - push)
     ys.add(Math.max(a.y + a.h, b.y + b.h) + 30 + push)
+    // 绕行走道也要按序号错开：所有"绕到最上面"的线会共用 y=min-30，
+    // 一条通道塞满长横线就成了最刺眼的重叠。
     for (const laneY of ys) {
-      candidates.push([ap, as, { x: as.x, y: laneY }, { x: bs.x, y: laneY }, bs, bp])
+      for (const step of [0, 1, 2]) {
+        const y = laneY + (laneY < Math.min(a.y, b.y) ? -step : step) * LANE
+        candidates.push([ap, as, { x: as.x, y }, { x: bs.x, y }, bs, bp])
+      }
     }
     candidates.push([ap, as, { x: as.x, y: (as.y + bs.y) / 2 }, { x: bs.x, y: (as.y + bs.y) / 2 }, bs, bp])
   } else {
@@ -228,7 +233,10 @@ function routeAround(
     xs.add(Math.min(a.x, b.x) - 30 - push)
     xs.add(Math.max(a.x + a.w, b.x + b.w) + 30 + push)
     for (const laneX of xs) {
-      candidates.push([ap, as, { x: laneX, y: as.y }, { x: laneX, y: bs.y }, bs, bp])
+      for (const step of [0, 1, 2]) {
+        const x = laneX + (laneX < Math.min(a.x, b.x) ? -step : step) * LANE
+        candidates.push([ap, as, { x, y: as.y }, { x, y: bs.y }, bs, bp])
+      }
     }
     candidates.push([ap, as, { x: (as.x + bs.x) / 2, y: as.y }, { x: (as.x + bs.x) / 2, y: bs.y }, bs, bp])
   }
@@ -255,6 +263,55 @@ function pathLength(points: Point[]): number {
     total += Math.abs(points[i].x - points[i + 1].x) + Math.abs(points[i].y - points[i + 1].y)
   }
   return total
+}
+
+/** 两条轴对齐线段是否贴在一起（同一条线上重叠超过 6px）。 */
+function segmentsOverlap(a1: Point, a2: Point, b1: Point, b2: Point, tol = 2): boolean {
+  const ah = Math.abs(a1.y - a2.y) < 0.5
+  const bh = Math.abs(b1.y - b2.y) < 0.5
+  if (ah !== bh) return false
+  if (ah) {
+    if (Math.abs(a1.y - b1.y) > tol) return false
+    return Math.min(Math.max(a1.x, a2.x), Math.max(b1.x, b2.x)) - Math.max(Math.min(a1.x, a2.x), Math.min(b1.x, b2.x)) > 6
+  }
+  if (Math.abs(a1.x - b1.x) > tol) return false
+  return Math.min(Math.max(a1.y, a2.y), Math.max(b1.y, b2.y)) - Math.max(Math.min(a1.y, a2.y), Math.min(b1.y, b2.y)) > 6
+}
+
+/** 当前路径是否和任何已画路径重叠。 */
+function overlapsAny(points: Point[], drawn: Point[][]): boolean {
+  for (const other of drawn) {
+    for (let i = 0; i < points.length - 1; i++) {
+      for (let j = 0; j < other.length - 1; j++) {
+        if (segmentsOverlap(points[i], points[i + 1], other[j], other[j + 1])) return true
+      }
+    }
+  }
+  return false
+}
+
+/**
+ * 把"中间那一段走道"整体平移：只动轴线上的坐标，引线端点保持不变。
+ * 用于在发现重叠后换一条走道。
+ */
+function shiftLane(points: Point[], horizontal: boolean, shift: number): Point[] {
+  if (points.length < 5) return points
+  const out = points.map((p) => ({ ...p }))
+  // points = [p0, s0, turnA, turnB, s1, p1]（6 个点）
+  // 平移中间两个拐点和与之相连的走道段
+  if (horizontal) {
+    // 走道是竖直的：把 vertical 段的 x 平移
+    const turnA = out[2]
+    const turnB = out[3]
+    turnA.x += shift
+    turnB.x += shift
+  } else {
+    const turnA = out[2]
+    const turnB = out[3]
+    turnA.y += shift
+    turnB.y += shift
+  }
+  return out
 }
 
 function toPath(points: Point[]): string {

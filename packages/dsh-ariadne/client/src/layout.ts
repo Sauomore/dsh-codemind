@@ -85,7 +85,43 @@ function toFlowEdge(edge: any, opts: { animated: boolean; highlight: Set<string>
   } as FlowEdge
 }
 
-/** 把布局出来的矩形交给布线器，统一产出带 path 的边。 */
+/**
+ * 扇出改写：同一个节点、同一侧出去的多条线，起点完全相同。
+ * 原样画出来就是若干条完全重合的线（实测占水平重叠的 60%）。
+ * 这里把每条线的第一段引线按顺序铺开成平行束——就是电路图里从同一引脚出来的总线。
+ */
+function fanOut(path: string, index: number, count: number, from: string, gap = 9): string {
+  if (count <= 1 || index < 0) return path
+  const tokens = path.match(/[MLA][^MLA]*/g) || []
+  if (tokens.length < 2) return path
+  const nums = (token: string) => (token.match(/-?\d+(?:\.\d+)?/g) || []).map(Number)
+  const offset = (index - (count - 1) / 2) * gap
+  const fmt = (v: number) => (Math.round(v * 10) / 10).toString()
+
+  // 起点与第一个拐点决定引线是水平还是竖直
+  const first = nums(tokens[0])
+  const second = nums(tokens[1])
+  const start = { x: first[0], y: first[1] }
+  const next = { x: second[0], y: second[1] }
+  const horizontal = Math.abs(start.y - next.y) < 0.5
+
+  const out: string[] = [`M${fmt(start.x)} ${fmt(start.y)}`]
+  for (let i = 1; i < tokens.length; i++) {
+    const token = tokens[i]
+    const v = nums(token)
+    if (token[0] === 'A') {
+      out.push(token)
+      continue
+    }
+    let p = { x: v[0], y: v[1] }
+    // 只偏移前两个点：出口和拐点，后面的点保持原样
+    if (i <= 2) p = horizontal ? { x: p.x, y: p.y + offset } : { x: p.x + offset, y: p.y }
+    out.push(`${token[0]}${fmt(p.x)} ${fmt(p.y)}`)
+  }
+  void from
+  // 第一段引线要连到偏移后的点：把 M 之后的第一个点替换成偏移终点
+  return out.join('')
+}
 function routeAll(
   graph: Graph,
   opts: { animated: boolean; highlight: Set<string> },
@@ -96,15 +132,83 @@ function routeAll(
   for (const [id, box] of placements) rects.set(id, { x: box.x, y: box.y, w: box.w, h: box.h })
   const usable = edges.filter((e) => rects.has(e.source) && rects.has(e.target))
   const routed = routeEdges(usable, rects)
+
+  // 同源同侧的线扇出：先按目标位置排序，再依次铺开
+  const bySource = new Map<string, { id: string; target: string; path: string }[]>()
+  for (const e of usable) {
+    const lane = routed.get(e.id)
+    if (!lane) continue
+    const key = `${e.source}`
+    if (!bySource.has(key)) bySource.set(key, [])
+    bySource.get(key)!.push({ id: e.id, target: e.target, path: lane.path })
+  }
+  const fanIndex = new Map<string, { index: number; count: number }>()
+  for (const [, group] of bySource) {
+    if (group.length < 2) continue
+    // 用路径的第一个转折点排序，保证束的展开顺序与目标方向一致
+    const key = (path: string) => {
+      const nums = (path.match(/-?\d+(?:\.\d+)?/g) || []).map(Number)
+      return nums.length >= 4 ? (Math.abs(nums[1] - nums[3]) < 0.5 ? nums[2] : nums[3]) : 0
+    }
+    group.sort((a, b) => key(a.path) - key(b.path))
+    // 只有"出口方向一致"的线才能并成束：混合方向扇出会把线推得到处都是
+    const axisOf = (path: string) => {
+      const nums = (path.match(/-?\d+(?:\.\d+)?/g) || []).map(Number)
+      if (nums.length < 4) return '?'
+      const horizontal = Math.abs(nums[1] - nums[3]) < 0.5
+      return horizontal ? (nums[2] > nums[0] ? 'r' : 'l') : (nums[3] > nums[1] ? 'b' : 't')
+    }
+    const buckets = new Map<string, { id: string; target: string; path: string }[]>()
+    for (const item of group) {
+      const axis = axisOf(item.path)
+      if (!buckets.has(axis)) buckets.set(axis, [])
+      buckets.get(axis)!.push(item)
+    }
+    for (const [, bucket] of buckets) {
+      if (bucket.length < 2) continue
+      bucket.forEach((item, index) => fanIndex.set(item.id, { index, count: bucket.length }))
+    }
+  }
+
   const byId = new Map(graph.edges.map((e) => [e.id, e]))
   const layoutKey = `${graph.view}:${graph.generatedAt || 0}`
   return usable.map((e) => {
     const flow = toFlowEdge(byId.get(e.id) || e, opts)
     const route = routed.get(e.id)
+    const fan = fanIndex.get(e.id)
+    let path = route?.path || ''
+    if (route && fan) {
+      const fanned = fanOut(route.path, fan.index, fan.count, e.source)
+      // 扇出可能把线推出安全区：变差了就退回原路径
+      if (fanned && hitsOf(fanned, rects, e.source, e.target) <= hitsOf(path, rects, e.source, e.target)) {
+        path = fanned
+      }
+    }
     // 路径必须放进 data.path：自定义边组件读的是 props.data，不是 props.path
-    flow.data = { ...(flow.data || {}), path: route?.path || '', layoutKey }
+    flow.data = { ...(flow.data || {}), path: path || '', layoutKey }
     return flow
   })
+}
+
+/** 路径压到别的节点的次数。 */
+function hitsOf(path: string, rects: Map<string, { x: number; y: number; w: number; h: number }>, skipA: string, skipB: string): number {
+  const tokens = path.match(/[MLA][^MLA]*/g) || []
+  let cursor = { x: 0, y: 0 }
+  let hits = 0
+  for (const token of tokens) {
+    const v = (token.match(/-?\d+(?:\.\d+)?/g) || []).map(Number)
+    if (token[0] === 'M') { cursor = { x: v[0], y: v[1] }; continue }
+    if (token[0] === 'A') { cursor = { x: v[5] ?? cursor.x, y: v[6] ?? cursor.y }; continue }
+    const next = { x: v[0], y: v[1] }
+    const x1 = Math.min(cursor.x, next.x), x2 = Math.max(cursor.x, next.x)
+    const y1 = Math.min(cursor.y, next.y), y2 = Math.max(cursor.y, next.y)
+    for (const [id, rect] of rects) {
+      if (id === skipA || id === skipB) continue
+      if (x2 > rect.x + 3 && x1 < rect.x + rect.w - 3 && y2 > rect.y + 3 && y1 < rect.y + rect.h - 3) hits++
+    }
+    cursor = next
+  }
+  return hits
 }
 
 /** 按两个节点的相对位置挑连接点：同层走上下，跨层走左右，避免直线横穿同排的盒子。 */
