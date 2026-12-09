@@ -11,3 +11,7 @@ _probe/
 
 # 布线自检的临时产物
 .route-check/
+
+# 预览产物（可重新生成）
+preview/preview.js
+preview/data.js
