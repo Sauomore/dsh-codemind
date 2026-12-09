@@ -1,6 +1,7 @@
-// 布局：默认走 dagre 分层；总览页用固定的四行“系统分层”布局，
-// 因为它要表达的是一条运转路径，而不是一张依赖网。
+// 布局：dagre 只负责“谁在第几列、列内怎么排”，跨线怎么走交给 route.ts 的正交布线。
+// 总览用固定的四行“系统分层”，流程用一条链一行，因为它们要表达的是运转路径而不是依赖网。
 import dagre from '@dagrejs/dagre'
+import { routeEdges, type Side } from './route'
 import type { Graph } from './bridge'
 
 export const NODE_W = 208
@@ -31,13 +32,14 @@ export type FlowEdge = {
   id: string
   source: string
   target: string
-  sourceHandle?: string
-  targetHandle?: string
   type?: string
   animated?: boolean
+  /** 正交布线给出的 SVG 路径（D 属性）。 */
+  path?: string
+  sourceHandle?: Side
+  targetHandle?: Side
   className?: string
   markerEnd?: unknown
-  pathOptions?: Record<string, unknown>
   style?: Record<string, unknown>
   data?: Record<string, unknown>
 }
@@ -52,9 +54,7 @@ function toFlowNode(node: any, x: number, y: number, dim: Dim, opts: { draggable
     draggable: opts.draggable,
     data: { node },
   }
-}
-
-/** 关系颜色：让人能顺着一种关系读完一条线，而不是在一堆同色曲线里找。 */
+}/** 关系颜色：让人能顺着一种关系读完一条线，而不是在一堆同色曲线里找。 */
 const EDGE_COLORS: Record<string, string> = {
   import: 'var(--ari-border-strong)',
   render: 'var(--ari-k-component)',
@@ -68,13 +68,7 @@ const EDGE_COLORS: Record<string, string> = {
   feeds: 'var(--ari-k-data)',
 }
 
-function toFlowEdge(
-  edge: any,
-  opts: { animated: boolean; highlight: Set<string> },
-  long = false,
-  sourceHandle = 'r',
-  targetHandle = 'l',
-): FlowEdge {
+function toFlowEdge(edge: any, opts: { animated: boolean; highlight: Set<string> }): FlowEdge {
   const ai = !!edge.ai
   const dim = opts.highlight.size > 0 && !(opts.highlight.has(edge.source) && opts.highlight.has(edge.target))
   const color = ai ? 'var(--ari-accent)' : (EDGE_COLORS[String(edge.kind || '')] || 'var(--ari-border-strong)')
@@ -82,19 +76,34 @@ function toFlowEdge(
     id: edge.id,
     source: edge.source,
     target: edge.target,
-    sourceHandle,
-    targetHandle,
-    // 相邻层：正交折线最好读；跨层长边：用弧线从节点上方/下方绕过去，
-    // 否则它会水平直穿中间那一排节点。
-    type: long ? 'default' : 'smoothstep',
-    ...(long
-      ? { pathOptions: { curvature: 0.42 } }
-      : { pathOptions: { borderRadius: 10, offset: 14 } }),
+    type: 'ariOrtho',
     animated: opts.animated && ai,
     markerEnd: { type: 'arrowclosed', width: 9, height: 9, color },
-    style: { stroke: color, strokeWidth: 1.35, opacity: dim ? 0.1 : 0.72 },
+    style: { stroke: color, strokeWidth: 1.35, opacity: dim ? 0.08 : 0.72 },
     data: { label: edge.label, kind: edge.kind },
   } as FlowEdge
+}
+
+/** 把布局出来的矩形交给布线器，统一产出带 path 的边。 */
+function routeAll(
+  graph: Graph,
+  opts: { animated: boolean; highlight: Set<string> },
+  placements: Map<string, { x: number; y: number; w: number; h: number }>,
+  edges: { id: string; source: string; target: string }[],
+) {
+  const rects = new Map<string, { x: number; y: number; w: number; h: number }>()
+  for (const [id, box] of placements) rects.set(id, { x: box.x, y: box.y, w: box.w, h: box.h })
+  const usable = edges.filter((e) => rects.has(e.source) && rects.has(e.target))
+  const routed = routeEdges(usable, rects)
+  const byId = new Map(graph.edges.map((e) => [e.id, e]))
+  const layoutKey = `${graph.view}:${graph.generatedAt || 0}`
+  return usable.map((e) => {
+    const flow = toFlowEdge(byId.get(e.id) || e, opts)
+    const route = routed.get(e.id)
+    if (route) flow.path = route.path
+    flow.data = { ...(flow.data || {}), layoutKey }
+    return flow
+  })
 }
 
 /** 按两个节点的相对位置挑连接点：同层走上下，跨层走左右，避免直线横穿同排的盒子。 */
@@ -111,6 +120,7 @@ function pickHandles(a?: { x: number; y: number }, b?: { x: number; y: number },
   return { sourceHandle: 'r', targetHandle: 'l' }
 }
 
+
 /** 总览：四行分层。 */
 function layoutRows(graph: Graph, opts: { draggable: boolean; animated: boolean; highlight: Set<string>; compact: boolean }) {
   const rows = ['entry', 'ui', 'logic', 'data']
@@ -126,6 +136,7 @@ function layoutRows(graph: Graph, opts: { draggable: boolean; animated: boolean;
     byRow.get(row)!.push(node)
   }
   const nodes: FlowNode[] = []
+  const placements = new Map<string, { x: number; y: number; w: number; h: number }>()
   const gapX = opts.compact ? 18 : 26
   const gapY = opts.compact ? 96 : 118
   let y = 8
@@ -133,32 +144,42 @@ function layoutRows(graph: Graph, opts: { draggable: boolean; animated: boolean;
     const items = byRow.get(row) || []
     const label = labels.get(row)
     if (label) {
-      nodes.push(toFlowNode(label, 0, y + 8, dimOf(label), { draggable: opts.draggable }))
+      const dim = dimOf(label)
+      nodes.push(toFlowNode(label, 0, y + 8, dim, { draggable: opts.draggable }))
+      placements.set(label.id, { x: 0, y: y + 8, w: dim.w, h: dim.h })
     }
     let x = LAYER_W + 34
     for (const item of items) {
       const dim = dimOf(item)
       nodes.push(toFlowNode(item, x, y, dim, { draggable: opts.draggable }))
+      placements.set(item.id, { x, y, w: dim.w, h: dim.h })
       x += dim.w + gapX
     }
     y += gapY
   }
   const present = new Set(nodes.map((n) => n.id))
-  const edges = graph.edges.filter((e) => present.has(e.source) && present.has(e.target)).map((e) => toFlowEdge(e, opts))
+  const edges = routeAll(graph, opts, placements, graph.edges.filter((e) => present.has(e.source) && present.has(e.target)))
   return { nodes, edges, height: y }
 }
 
-/** 其它视图：dagre 分层。 */
+/**
+ * 其它视图：dagre 定列，然后“按列自由摆”。
+ * 只要求“没有入边的节点先出现在左侧”（源头左置），出口节点可以落在上方、下方或右侧——
+ * 强行全部左对齐会把出口挤成一长条，线就只好绕来绕去互相压住。
+ */
 function layoutDagre(graph: Graph, opts: { draggable: boolean; animated: boolean; highlight: Set<string>; direction: 'RIGHT' | 'DOWN'; density: 'compact' | 'comfortable' }) {
   const g = new dagre.graphlib.Graph({ multigraph: true, compound: false })
   const compact = opts.density === 'compact'
+  const horizontal = opts.direction === 'RIGHT'
+  const ranksep = compact ? 74 : 112
+  const nodesep = compact ? 26 : 40
   g.setGraph({
     rankdir: opts.direction,
-    nodesep: compact ? 22 : 34,
-    ranksep: compact ? 60 : 96,
-    edgesep: 18,
-    marginx: 16,
-    marginy: 16,
+    nodesep,
+    ranksep,
+    edgesep: 20,
+    marginx: 24,
+    marginy: 24,
     // tight-tree 比 network-simplex 少造“看起来像回绕”的长边；greedy 先打断环
     ranker: 'tight-tree',
     acyclicer: 'greedy',
@@ -184,29 +205,65 @@ function layoutDagre(graph: Graph, opts: { draggable: boolean; animated: boolean
   } catch {
     /* 布局失败时退化为网格 */
   }
-  const nodes: FlowNode[] = []
-  let fallbackX = 0
-  const centers = new Map<string, { x: number; y: number }>()
+
+  // 先按 dagre 的“列”把节点分组；列 = 沿主轴的层级
+  const columns = new Map<number, { node: any; dim: Dim; center: number }[]>()
+  const fallback: any[] = []
   for (const node of graph.nodes) {
-    const dim = dims.get(node.id) || { w: NODE_W, h: NODE_H }
     const laid = g.node(node.id)
-    if (laid && Number.isFinite(laid.x)) {
-      centers.set(node.id, { x: laid.x, y: laid.y })
-      nodes.push(toFlowNode(node, laid.x - dim.w / 2, laid.y - dim.h / 2, dim, { draggable: opts.draggable }))
-    } else {
-      nodes.push(toFlowNode(node, fallbackX, 0, dim, { draggable: opts.draggable }))
-      fallbackX += dim.w + 24
+    const dim = dims.get(node.id) || { w: NODE_W, h: NODE_H }
+    if (!laid || !Number.isFinite(laid.x)) {
+      fallback.push({ node, dim })
+      continue
     }
+    const axis = horizontal ? laid.x : laid.y
+    const col = Math.round(axis / 10)
+    if (!columns.has(col)) columns.set(col, [])
+    columns.get(col)!.push({ node, dim, center: horizontal ? laid.y : laid.x })
   }
-  // 跨层的边（rank 相差超过一层）改用弧线，避免水平直穿中间那排节点
-  const layerGap = (compact ? 60 : 96) + NODE_W
-  const edges = graph.edges.map((edge) => {
-    const a = centers.get(edge.source)
-    const b = centers.get(edge.target)
-    const long = !!a && !!b && Math.abs(b.x - a.x) > layerGap * 1.35
-    const handles = pickHandles(a, b, long)
-    return toFlowEdge(edge, opts, long, handles.sourceHandle, handles.targetHandle)
+
+  const placements = new Map<string, { x: number; y: number; w: number; h: number }>()
+  const nodes: FlowNode[] = []
+  const sortedCols = [...columns.keys()].sort((a, b) => a - b)
+  const colGap = horizontal ? ranksep : nodesep
+  const itemGap = horizontal ? nodesep : ranksep
+
+  // 第一遍：求每列的尺寸与主轴上位置
+  const sizes = sortedCols.map((col) => {
+    const items = columns.get(col)!.sort((m, n) => m.center - n.center)
+    const extent = items.reduce((sum, item) => sum + (horizontal ? item.dim.h : item.dim.w), 0) + itemGap * (items.length - 1)
+    const depth = Math.max(...items.map((item) => (horizontal ? item.dim.w : item.dim.h)))
+    return { col, items, extent, depth }
   })
+  const maxExtent = Math.max(0, ...sizes.map((s) => s.extent))
+  let along = 0
+  for (const size of sizes) {
+    // 每列在自己的轴上居中；出口列不再拉长，缩短的只是一点空白
+    const offset = (maxExtent - size.extent) / 2
+    let cross = offset
+    for (const item of size.items) {
+      const w = horizontal ? size.depth : item.dim.w
+      const h = horizontal ? item.dim.h : size.depth
+      const x = horizontal ? along : cross
+      const y = horizontal ? cross : along
+      const px = horizontal ? along : cross + (w - item.dim.w) / 2
+      const py = horizontal ? cross + (h - item.dim.h) / 2 : along
+      placements.set(item.node.id, { x: px, y: py, w: item.dim.w, h: item.dim.h })
+      nodes.push(toFlowNode(item.node, px, py, item.dim, { draggable: opts.draggable }))
+      cross += (horizontal ? item.dim.h : item.dim.w) + itemGap
+    }
+    along += size.depth + colGap
+  }
+
+  // dagre 没给出位置的节点（极少见）沿主轴尾部排开
+  let tail = along
+  for (const item of fallback) {
+    placements.set(item.node.id, { x: horizontal ? tail : 0, y: horizontal ? 0 : tail, w: item.dim.w, h: item.dim.h })
+    nodes.push(toFlowNode(item.node, horizontal ? tail : 0, horizontal ? 0 : tail, item.dim, { draggable: opts.draggable }))
+    tail += (horizontal ? item.dim.w : item.dim.h) + itemGap
+  }
+
+  const edges = routeAll(graph, opts, placements, graph.edges)
   return { nodes, edges, height: 0 }
 }
 
@@ -224,6 +281,7 @@ function layoutLanes(graph: Graph, opts: { draggable: boolean; animated: boolean
     lanes.get(key)!.push({ node, step })
   }
   const nodes: FlowNode[] = []
+  const placements = new Map<string, { x: number; y: number; w: number; h: number }>()
   const gapX = opts.compact ? 44 : 62
   const gapY = opts.compact ? 26 : 38
   let y = 8
@@ -233,12 +291,12 @@ function layoutLanes(graph: Graph, opts: { draggable: boolean; animated: boolean
     for (const item of items) {
       const dim = { w: NODE_W, h: NODE_H }
       nodes.push(toFlowNode(item.node, x, y, dim, { draggable: opts.draggable }))
+      placements.set(item.node.id, { x, y, w: dim.w, h: dim.h })
       x += dim.w + gapX
     }
     y += NODE_H + gapY
   }
-  const present = new Set(nodes.map((n) => n.id))
-  const edges = graph.edges.filter((e) => present.has(e.source) && present.has(e.target)).map((e) => toFlowEdge(e, opts))
+  const edges = routeAll(graph, opts, placements, graph.edges)
   return { nodes, edges, height: y }
 }
 

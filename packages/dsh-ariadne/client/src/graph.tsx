@@ -8,13 +8,12 @@ import {
   BackgroundVariant,
   Controls,
   MiniMap,
-  Handle,
-  Position,
   applyNodeChanges,
   useReactFlow,
 } from '@xyflow/react'
 import { KIND_COLORS } from './icons'
 import { computeLayout, type FlowNode, type FlowEdge } from './layout'
+import { edgeTypes } from './ortho-edge'
 import type { Graph } from './bridge'
 
 const KindNode = React.memo(function KindNode(props: any) {
@@ -27,6 +26,7 @@ const KindNode = React.memo(function KindNode(props: any) {
       className="ari-node"
       data-selected={selected ? '1' : '0'}
       data-dim={data.dim ? '1' : undefined}
+      data-focus={data.focus ? '1' : undefined}
       data-layer={isLayer ? '1' : undefined}
       style={{ ['--ari-kind' as any]: color }}
       title={node.sub ? `${node.label}\n${node.sub}` : node.label}
@@ -39,16 +39,12 @@ const KindNode = React.memo(function KindNode(props: any) {
         </div>
         {node.sub ? <span className="ari-node-sub">{node.sub}</span> : null}
       </div>
-      <Handle id="l" type="target" position={Position.Left} className="ari-handle" />
-      <Handle id="r" type="source" position={Position.Right} className="ari-handle" />
-      <Handle id="t" type="target" position={Position.Top} className="ari-handle" />
-      <Handle id="b" type="source" position={Position.Bottom} className="ari-handle" />
     </div>
   )
 })
 
 const nodeTypes = { ariKind: KindNode }
-const defaultEdgeOptions = { type: 'smoothstep' }
+const defaultEdgeOptions = { type: 'ariOrtho' }
 
 /** 选中节点 + 一跳邻居：读大图时用它把无关部分压暗。 */
 function neighborIds(nodes: FlowNode[], edges: FlowEdge[], id: string): Set<string> {
@@ -71,7 +67,7 @@ function Inner(props: {
   onSelect: (node: any) => void
   compact?: boolean
 }) {
-  const { graph, direction, density, animate, selectedId, highlightKey, onSelect } = props
+  const { graph, direction, density, animate, selectedId, highlight, highlightKey, onSelect } = props
   const { fitView } = useReactFlow()
   const [nodes, setNodes] = React.useState<FlowNode[]>([])
   const [edges, setEdges] = React.useState<FlowEdge[]>([])
@@ -110,29 +106,54 @@ function Inner(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layoutKey])
 
-  const focus = React.useMemo(() => {
-    if (highlightKey) return null
-    if (!selectedId) return null
-    return neighborIds(nodes, edges, selectedId)
-  }, [selectedId, highlightKey, nodes, edges])
+  React.useEffect(() => {
+    // 每轮新图都要清空“已画路径”登记表，否则桥会按上一版的线来算
+    ;(globalThis as any).__ariEdgePaths = new Map<string, string>()
+  }, [layoutKey])
 
-  // 装饰层只依赖 [布局结果, 选中, 搜索词]；SSE 进度更新不会让它重算。
+  // 焦点：选中节点 → 一跳邻居（上游 + 下游）常亮，其余渐隐；
+  // 搜索命中时同理。没有选中也没有搜索时全部正常显示。
+  const focus = React.useMemo(() => {
+    if (highlightKey) {
+      return highlight.size ? { ids: highlight, key: `h:${highlightKey}` } : null
+    }
+    if (!selectedId) return null
+    return { ids: neighborIds(nodes, edges, selectedId), key: `s:${selectedId}` }
+  }, [selectedId, highlightKey, highlight, nodes, edges])
+
+  // 装饰层只依赖 [布局结果, 焦点]；SSE 进度更新不会让它重算。
   // 关键：没有视觉变化的节点直接返回原对象，这样 memo 过的节点组件不会被拖拽帧带着重渲染。
   const decorated = React.useMemo(() => {
     return nodes.map((n) => {
-      const dim = focus ? !focus.has(n.id) : false
+      const inFocus = focus ? focus.ids.has(n.id) : true
+      const dim = focus ? !inFocus : false
       const selected = n.id === selectedId
       const prevDim = !!(n.data as any)?.dim
-      if (prevDim === dim && Boolean(n.selected) === selected) return n
-      return { ...n, selected, data: { ...n.data, dim } }
+      const prevFocus = !!(n.data as any)?.focus
+      if (prevDim === dim && prevFocus === inFocus && Boolean(n.selected) === selected) return n
+      return { ...n, selected, data: { ...n.data, dim, focus: inFocus } }
     })
   }, [nodes, selectedId, focus])
 
+  // 边的虚化：直接改 zIndex + 透明度，让渐隐的线退到后面去，常亮的线浮在上面
   const decoratedEdges = React.useMemo(() => {
+    if (!focus) {
+      if (!edges.some((e) => (e as any).zIndex !== undefined)) return edges
+      return edges.map((e) => {
+        const next = { ...e }
+        delete (next as any).zIndex
+        return next
+      })
+    }
     return edges.map((e) => {
-      if (!focus) return e
-      const dim = !(focus.has(e.source) && focus.has(e.target))
-      return { ...e, style: { ...(e.style || {}), opacity: dim ? 0.08 : 0.8 } }
+      const lit = focus.ids.has(e.source) && focus.ids.has(e.target)
+      return {
+        ...e,
+        zIndex: lit ? 2 : 0,
+        style: lit
+          ? { ...(e.style || {}), opacity: 1, strokeWidth: 1.8 }
+          : { ...(e.style || {}), opacity: 0.07 },
+      }
     })
   }, [edges, focus])
 
@@ -148,6 +169,7 @@ function Inner(props: {
       nodes={decorated as any}
       edges={decoratedEdges as any}
       nodeTypes={nodeTypes}
+      edgeTypes={edgeTypes}
       onNodesChange={onNodesChange}
       onNodeClick={onNodeClick}
       onPaneClick={onPaneClick}
@@ -182,6 +204,7 @@ const MemoInner = React.memo(Inner, (prev, next) => (
   prev.graph === next.graph &&
   prev.selectedId === next.selectedId &&
   prev.highlightKey === next.highlightKey &&
+  prev.highlight === next.highlight &&
   prev.direction === next.direction &&
   prev.density === next.density &&
   prev.animate === next.animate &&
