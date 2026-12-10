@@ -17,8 +17,16 @@
   --cm-active: var(--dsw-alias-interactive-bg-active, rgba(0, 0, 0, 0.06));
   --cm-selected: var(--dsw-alias-border-selected, rgba(0, 0, 0, 0.2));
   --cm-link: var(--dsw-alias-link, #2563eb);
-  --cm-k-route: var(--dsw-alias-brand-primary, #d6318f);
-  --cm-k-component: var(--dsw-alias-state-business-primary, #5b6cf0);
+  --cm-k-route: var(--dsw-alias-brand-primary, #d6318f);  --cm-k-component: var(--dsw-alias-state-business-primary, #5b6cf0);
+  /* 连线调色板：单一关系视图靠它区分不同来源的线 */
+  --cm-edge-1: #6aa9ff;
+  --cm-edge-2: #d77ae0;
+  --cm-edge-3: #58c9a3;
+  --cm-edge-4: #e0a35c;
+  --cm-edge-5: #8f8ef0;
+  --cm-edge-6: #4fc3d9;
+  --cm-edge-7: #d98a9e;
+  --cm-edge-8: #a9c05c;
   --cm-k-function: var(--dsw-alias-label-secondary, #5b5e66);
   --cm-k-data: var(--dsw-alias-state-success-primary, #1f9d63);
   --cm-k-db: var(--dsw-alias-state-warn-primary, #c98a12);

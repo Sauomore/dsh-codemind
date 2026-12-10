@@ -67,7 +67,7 @@ const KindNode = React.memo(function KindNode(props: any) {
 })
 
 const nodeTypes = { ariKind: KindNode }
-const defaultEdgeOptions = { type: 'ariOrtho' }
+const defaultEdgeOptions = { type: 'cmOrtho' }
 
 /** 隐藏锚点：必须保留真实尺寸，否则 React Flow 算不出边端点。 */
 const HANDLE_STYLE: React.CSSProperties = {

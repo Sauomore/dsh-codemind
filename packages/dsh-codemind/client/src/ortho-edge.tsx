@@ -177,4 +177,4 @@ export function OrthoEdge(props: any) {
   )
 }
 
-export const edgeTypes = { ariOrtho: OrthoEdge }
+export const edgeTypes = { cmOrtho: OrthoEdge }

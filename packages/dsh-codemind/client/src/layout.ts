@@ -57,7 +57,9 @@ function toFlowNode(node: any, x: number, y: number, dim: Dim, opts: { draggable
     draggable: opts.draggable,
     data: { node },
   }
-}/** 关系颜色：让人能顺着一种关系读完一条线，而不是在一堆同色曲线里找。 */
+}
+
+/** 关系颜色：让人能顺着一种关系读完一条线，而不是在一堆同色曲线里找。 */
 const EDGE_COLORS: Record<string, string> = {
   import: 'var(--cm-border-strong)',
   render: 'var(--cm-k-component)',
@@ -71,19 +73,46 @@ const EDGE_COLORS: Record<string, string> = {
   feeds: 'var(--cm-k-data)',
 }
 
-function toFlowEdge(edge: any, opts: { animated: boolean; highlight: Set<string>; colorful?: boolean; edgeWidth?: number }): FlowEdge {
+/**
+ * 同一个视图里往往只有一种关系（逻辑图全是 import、数据流全是 data）。
+ * 这时"按关系上色"等于整个视图一个颜色，用户看到的就是「彩色没生效」。
+ * 所以关系种类 ≥2 时按关系上色（有语义），否则按来源节点分色（有区分度）。
+ */
+const EDGE_PALETTE = [
+  'var(--cm-edge-1, #6aa9ff)',
+  'var(--cm-edge-2, #d77ae0)',
+  'var(--cm-edge-3, #58c9a3)',
+  'var(--cm-edge-4, #e0a35c)',
+  'var(--cm-edge-5, #8f8ef0)',
+  'var(--cm-edge-6, #4fc3d9)',
+  'var(--cm-edge-7, #d98a9e)',
+  'var(--cm-edge-8, #a9c05c)',
+]
+
+function paletteOf(key: string): string {
+  let hash = 0
+  for (let i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) | 0
+  return EDGE_PALETTE[Math.abs(hash) % EDGE_PALETTE.length]
+}
+
+function toFlowEdge(
+  edge: any,
+  opts: { animated: boolean; highlight: Set<string>; colorful?: boolean; edgeWidth?: number; kindsVary?: boolean },
+): FlowEdge {
   const ai = !!edge.ai
   const dim = opts.highlight.size > 0 && !(opts.highlight.has(edge.source) && opts.highlight.has(edge.target))
   const neutral = 'var(--cm-border-strong)'
-  const colored = EDGE_COLORS[String(edge.kind || '')] || neutral
-  // 彩色模式：按关系类型上色，一眼区分渲染 / 调用 / 数据；关掉则统一中性灰，只靠走向读图
+  // 关系有多样性时按关系上色；单一关系时按来源分色，否则整张图一个颜色
+  const colored = opts.kindsVary
+    ? EDGE_COLORS[String(edge.kind || '')] || neutral
+    : paletteOf(String(edge.source || edge.id))
   const color = ai ? 'var(--cm-accent)' : (opts.colorful === false ? neutral : colored)
   const width = Math.min(3, Math.max(0.8, opts.edgeWidth ?? 1.35))
   return {
     id: edge.id,
     source: edge.source,
     target: edge.target,
-    type: 'ariOrtho',
+    type: 'cmOrtho',
     animated: opts.animated && ai,
     // 箭头别比线粗太多，否则喧宾夺主
     markerEnd: { type: 'arrowclosed', width: 6.5, height: 6.5, color },
@@ -178,6 +207,9 @@ function routeAll(
   const rects = new Map<string, { x: number; y: number; w: number; h: number }>()
   for (const [id, box] of placements) rects.set(id, { x: box.x, y: box.y, w: box.w, h: box.h })
   const usable = edges.filter((e) => rects.has(e.source) && rects.has(e.target))
+  // 这个视图里的关系是否真的有多种：只有一种时按关系上色等于没上色
+  const kinds = new Set(usable.map((e: any) => String(e.kind || '')))
+  const kindsVary = kinds.size > 1
   const routed = routeEdges(usable, rects)
 
   // 同源同侧的线扇出：先按目标位置排序，再依次铺开
@@ -220,7 +252,7 @@ function routeAll(
   const byId = new Map(graph.edges.map((e) => [e.id, e]))
   const layoutKey = `${graph.view}:${graph.generatedAt || 0}`
   return usable.map((e) => {
-    const flow = toFlowEdge(byId.get(e.id) || e, opts)
+    const flow = toFlowEdge(byId.get(e.id) || e, { ...opts, kindsVary })
     const route = routed.get(e.id)
     const fan = fanIndex.get(e.id)
     let path = route?.path || ''
