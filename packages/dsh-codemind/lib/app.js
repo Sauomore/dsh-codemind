@@ -36,6 +36,8 @@ export class codemindApp {
     this.settings = new SettingsStore(log)
     this.projects = new Map()
     this.activeRoot = null
+    /** 当前对话的工作区（由 agent 工具调用时自动记录），用于围栏与自动打开。 */
+    this.sessionCwd = null
     this.revision = 1
     this.subscribers = new Set()
     this.overlayWriter = new OverlayWriter()
@@ -371,7 +373,30 @@ export class codemindApp {
   }
 
   /** 没有激活项目时给出一个“建议项目”：优先当前会话工作目录，其次上次项目。 */
+  /**
+   * 记住“当前对话所在的工作区”。
+   *
+   * 桌面版页面拿不到会话 id，所以工作区不能靠前端传参，得由宿主自己识别：
+   * agent 每次调用插件工具时都会带 exec.agent.session，从那里取 cwd 记下来。
+   * 这个值同时作为工作区围栏的允许根，以及“没激活项目时自动打开哪个目录”的依据。
+   */
+  rememberSession(cwd) {
+    if (typeof cwd !== 'string' || !isAbsolutePath(cwd)) return
+    const next = normalizePath(cwd)
+    if (this.sessionCwd === next) return
+    this.sessionCwd = next
+    try {
+      if (this.settings.get().lastProject !== next) {
+        this.settings.patch({ lastProject: next })
+      }
+    } catch {
+      /* 设置写失败不影响内存态 */
+    }
+  }
+
   suggestedRoot() {
+    // 会话工作区优先：这就是用户当前在哪个对话/项目里
+    if (this.sessionCwd) return this.sessionCwd
     try {
       const wd = this.ctx.get?.('workingDirectory')
       const candidates = [
@@ -445,6 +470,8 @@ export class codemindApp {
       focus: this.focus,
       views: VIEW_IDS,
       suggestedRoot: p ? null : this.suggestedRoot(),
+      // 自动识别到的“当前对话工作区”，界面用它显示提示、围栏用它做允许根
+      sessionCwd: this.sessionCwd,
     }
   }
 

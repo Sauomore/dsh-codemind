@@ -61,6 +61,16 @@ export function SettingsSection(props: { state: State; tr: (k: string) => string
     }
   }, [settings?.analysis.include?.join('|'), settings?.analysis.exclude?.join('|'), settings?.atlasDir])
 
+  // hook 必须在任何 return 之前：这里先算好模型列表，再决定渲染什么。
+  // 之前是 `if (!settings) return` 之后才调 useMemo，设置数据一到位就抛 #310。
+  const providers = models?.available || []
+  const selectedProvider = settings?.ai?.provider || ''
+  const modelOptions = React.useMemo(() => {
+    const provider = providers.find((p) => p.id === selectedProvider)
+    const list = provider?.models || []
+    return [{ id: '', label: '默认模型' }, ...list.map((m) => ({ id: m.id, label: m.name || m.id }))]
+  }, [providers, selectedProvider])
+
   if (!settings) return <div className="cm-settings">…</div>
 
   const save = async (patch: Record<string, unknown>) => {
@@ -83,14 +93,7 @@ export function SettingsSection(props: { state: State; tr: (k: string) => string
     }
   }
 
-  const providers = models?.available || []
   const providerOptions = [{ id: '', label: '跟随 DSH 默认' }, ...providers.map((p) => ({ id: p.id, label: p.name || p.id }))]
-  const selectedProvider = settings.ai.provider || ''
-  const modelOptions = React.useMemo(() => {
-    const provider = providers.find((p) => p.id === selectedProvider)
-    const list = provider?.models || []
-    return [{ id: '', label: '默认模型' }, ...list.map((m) => ({ id: m.id, label: m.name || m.id }))]
-  }, [providers, selectedProvider])
 
   const python = state.snapshot?.status?.python
 

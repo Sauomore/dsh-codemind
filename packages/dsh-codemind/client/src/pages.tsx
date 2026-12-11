@@ -10,7 +10,7 @@ import type { Lang } from './i18n'
 export type Actions = {
   scan: () => void
   setView: (view: string) => void
-  activate: (root: string) => void
+  activate: (root: string) => Promise<boolean> | void
   selectNode: (id: string | null) => void
   interpret: (target: { view?: string; nodeId?: string }) => Promise<string | null>
   saveNote: (id: string, text: string) => void
@@ -66,22 +66,80 @@ export function StatusPill(props: { status: any; tr: (k: string) => string }) {
   )
 }
 
-function ProjectPicker(props: { tr: (k: string) => string; onPick: (root: string) => void }) {
+/**
+ * 扫描区的项目切换。
+ *
+ * 交互要点（都是之前缺的）：
+ *  - 有在途状态：按钮禁用并显示“切换中…”，防止连点反复重排
+ *  - 失败就地显示原因，不清空输入，用户改一个字就能重试
+ *  - 成功清空输入并回显当前项目
+ */
+export function ProjectPicker(props: {
+  tr: (k: string) => string
+  onPick: (root: string) => Promise<boolean> | void
+  activeRoot?: string | null
+  /** 宿主自动识别到的当前对话工作区。 */
+  workspace?: string | null
+  /** 最近一次切换结果，用于回显。 */
+  lastSwitch?: { root: string; ok: boolean; at: number; message?: string } | null
+}) {
   const [value, setValue] = React.useState('')
+  const [pending, setPending] = React.useState(false)
+  const [failure, setFailure] = React.useState<string | null>(null)
+
+  const submit = async () => {
+    const root = value.trim().replace(/^["']|["']$/g, '')
+    if (!root || pending) return
+    setPending(true)
+    setFailure(null)
+    try {
+      const ok = await props.onPick(root)
+      // onPick 可能不返回结果（旧签名），此时按“已提交”处理
+      if (ok === false) setFailure(props.tr('switchFailed'))
+      else setValue('')
+    } catch (error: any) {
+      setFailure(String(error?.message ?? error))
+    } finally {
+      setPending(false)
+    }
+  }
+
   return (
-    <div style={{ display: 'flex', gap: 8, width: '100%', maxWidth: 520 }}>
-      <input
-        className="cm-input"
-        value={value}
-        placeholder={props.tr('pathPlaceholder')}
-        onChange={(e) => setValue(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && value.trim()) props.onPick(value.trim())
-        }}
-      />
-      <Btn variant="primary" onClick={() => value.trim() && props.onPick(value.trim())}>
-        {props.tr('scanNow')}
-      </Btn>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%', maxWidth: 560 }}>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <input
+          className="cm-input"
+          value={value}
+          disabled={pending}
+          placeholder={props.activeRoot || props.tr('pathPlaceholder')}
+          onChange={(e) => {
+            setValue(e.target.value)
+            if (failure) setFailure(null)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') submit()
+            if (e.key === 'Escape') setValue('')
+          }}
+        />
+        <Btn variant="primary" disabled={pending || !value.trim()} onClick={submit}>
+          {pending ? props.tr('switching') : props.tr('scanNow')}
+        </Btn>
+      </div>
+      {failure ? (
+        <div style={{ fontSize: 11.5, color: 'var(--cm-danger, #e05b4e)', lineHeight: 1.5 }}>{failure}</div>
+      ) : null}
+      {/* 这里原本显示“当前对话工作区”，容易让人以为只能用它；已移除。 */}
+      {props.lastSwitch ? (
+        <div
+          style={{
+            fontSize: 11,
+            color: props.lastSwitch.ok ? 'var(--cm-ok, #4ea86b)' : 'var(--cm-danger, #e05b4e)',
+            lineHeight: 1.5,
+          }}
+        >
+          {props.lastSwitch.ok ? props.tr('switchedTo') : props.tr('switchFailed')} {props.lastSwitch.root}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -118,7 +176,55 @@ export function OverviewPage(props: { state: State; actions: Actions; tr: (k: st
   const aiPersisted = Boolean(graph?.overviewText || graph?.viewSummary)
   const [busy, setBusy] = React.useState(false)
 
-  if (!snapshot) return <div className="cm-scroll"><Empty title={tr('emptyNoProject')} hint={tr('emptyNoProjectHint')} /></div>
+  const nodes = graph?.nodes || []
+  const summary = snapshot?.summary
+  const routes = nodes.filter((n) => n.kind === 'route' || n.kind === 'entry').slice(0, 7)
+  const hubs = nodes
+    .filter((n) => n.meta && (n.meta as any).inDegree !== undefined)
+    .sort((a, b) => Number((b.meta as any).inDegree) - Number((a.meta as any).inDegree))
+    .slice(0, 6)
+  const dataNodes = nodes.filter((n) => ['api', 'db', 'data', 'env'].includes(n.kind)).slice(0, 5)
+
+  // 所有 hook 必须在任何 return 之前：之前这里先 return 再调 useMemo，
+  // 切换项目时数据由空变有，hook 数量变化 → React #310，必须刷新才能恢复。
+  const reading = React.useMemo(() => {
+    const steps: string[] = []
+    if (routes.length) steps.push(`入口：${routes.slice(0, 3).map((r) => r.label).join('、')}`)
+    const comps = nodes.filter((n) => n.kind === 'component').slice(0, 4)
+    if (comps.length) steps.push(`界面：${comps.map((c) => c.label).join('、')}`)
+    if (hubs.length) steps.push(`枢纽：${hubs.slice(0, 3).map((h) => h.label).join('、')}`)
+    if (dataNodes.length) steps.push(`数据：${dataNodes.slice(0, 3).map((d) => d.label).join('、')}`)
+    return steps
+  }, [nodes.length])
+
+
+  // 空状态里带一行诊断：出问题时不靠猜，截图就能看出客户端到底拿到了什么
+  const diagLine = [
+    `snapshot=${state.snapshot ? 'yes' : 'null'}`,
+    `active=${state.snapshot?.active?.root || 'null'}`,
+    `connected=${state.connected ? 'yes' : 'no'}`,
+    `busy=${state.busy ? 'yes' : 'no'}`,
+    state.error ? `error=${String(state.error).slice(0, 80)}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+  const onInterpret = async () => {
+    setBusy(true)
+    try {
+      await actions.interpret({ view: 'overview' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!snapshot)
+    return (
+      <div className="cm-scroll">
+        <Empty title={tr('emptyNoProject')} hint={tr('emptyNoProjectHint')} />
+        <div className="cm-diag">{diagLine}</div>
+      </div>
+    )
 
   if (!snapshot.active) {
     return (
@@ -126,7 +232,14 @@ export function OverviewPage(props: { state: State; actions: Actions; tr: (k: st
         <Empty
           title={tr('emptyNoProject')}
           hint={tr('emptyNoProjectHint')}
-          action={<ProjectPicker tr={tr} onPick={actions.activate} />}
+          action={
+            <ProjectPicker
+              tr={tr}
+              onPick={actions.activate}
+              activeRoot={snapshot.active?.root}
+              workspace={snapshot.sessionCwd || snapshot.suggestedRoot} lastSwitch={state.lastSwitch}
+            />
+          }
         />
       </div>
     )
@@ -152,36 +265,9 @@ export function OverviewPage(props: { state: State; actions: Actions; tr: (k: st
     )
   }
 
-  const nodes = graph.nodes || []
-  const summary = snapshot.summary
   const counts = summary?.counts || {}
   const stack = summary?.stack || []
   const metrics = graph.metrics || {}
-  const routes = nodes.filter((n) => n.kind === 'route' || n.kind === 'entry').slice(0, 7)
-  const hubs = nodes
-    .filter((n) => n.meta && (n.meta as any).inDegree !== undefined)
-    .sort((a, b) => Number((b.meta as any).inDegree) - Number((a.meta as any).inDegree))
-    .slice(0, 6)
-  const dataNodes = nodes.filter((n) => ['api', 'db', 'data', 'env'].includes(n.kind)).slice(0, 5)
-
-  const reading = React.useMemo(() => {
-    const steps: string[] = []
-    if (routes.length) steps.push(`入口：${routes.slice(0, 3).map((r) => r.label).join('、')}`)
-    const comps = nodes.filter((n) => n.kind === 'component').slice(0, 4)
-    if (comps.length) steps.push(`界面：${comps.map((c) => c.label).join('、')}`)
-    if (hubs.length) steps.push(`枢纽：${hubs.slice(0, 3).map((h) => h.label).join('、')}`)
-    if (dataNodes.length) steps.push(`数据：${dataNodes.slice(0, 3).map((d) => d.label).join('、')}`)
-    return steps
-  }, [nodes.length])
-
-  const onInterpret = async () => {
-    setBusy(true)
-    try {
-      await actions.interpret({ view: 'overview' })
-    } finally {
-      setBusy(false)
-    }
-  }
 
   return (
     <div className="cm-scroll">

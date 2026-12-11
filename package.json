@@ -1,7 +1,7 @@
 {
   "name": "codemind-workspace",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.5",
   "description": "codemind — a DeepSeek Harness plugin that turns a codebase into navigable graphs.",
   "type": "module",
   "scripts": {

@@ -23,13 +23,18 @@ function projectFrom(app, exec, explicit) {
     exec?.cwd,
     exec?.agent?.cwd,
     exec?.agent?.session?.cwd,
+    exec?.agent?.session?.header?.cwd,
     exec?.agent?.session?.workspace?.root,
     exec?.agent?.session?.workingDirectory,
     exec?.agent?.workspace?.root,
     exec?.workspace?.root,
   ]
   for (const c of candidates) {
-    if (typeof c === 'string' && c.trim()) return c.trim()
+    if (typeof c === 'string' && c.trim()) {
+      // 自动识别当前对话所在的工作区：记到 app 上，供围栏与“自动打开”使用
+      app.rememberSession?.(c.trim())
+      return c.trim()
+    }
   }
   return app.activeRoot || app.settings.get().lastProject || ''
 }

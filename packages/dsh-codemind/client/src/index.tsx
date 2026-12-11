@@ -6,6 +6,7 @@ import { codemindStore, rpc, type State } from './bridge'
 import { MainPage, InlinePage, RightPane, SidebarIcon } from './shell'
 import { SettingsSection } from './settings'
 import { CodeMindMark } from './icons'
+import { Btn } from './ui'
 import { Markdown } from './md'
 import { detectLang, makeT } from './i18n'
 
@@ -19,16 +20,16 @@ const CSS_TEXT = `${String(rfCss)}\n${String(ownCss)}`
 
 const LOCALE = {
   zh: {
-    nav: 'codemind',
-    viewTab: 'codemind',
-    settingsSection: 'codemind',
+    nav: 'CodeMind',
+    viewTab: 'CodeMind',
+    settingsSection: 'CodeMind',
     settingsDescription: '项目结构图：交互层、代码逻辑、流程与数据流',
     rightTitle: '结构速览',
   },
   en: {
-    nav: 'codemind',
-    viewTab: 'codemind',
-    settingsSection: 'codemind',
+    nav: 'CodeMind',
+    viewTab: 'CodeMind',
+    settingsSection: 'CodeMind',
     settingsDescription: 'Project structure graphs: interaction, logic, flow and data',
     rightTitle: 'Structure',
   },
@@ -200,7 +201,7 @@ export function apply(ctx: any) {
       id: PANEL_ID,
       order: 32,
       // 用最保守的写法：纯字符串 label，不挂 locale 选项（和已装插件的可用写法一致）
-      label: 'codemind',
+      label: 'CodeMind',
     }, SidebarIcon))
     return () => {
       try {
@@ -342,7 +343,10 @@ function reportError(stage: string, error: unknown) {
   }
 }
 
-class Boundary extends React.Component<{ label: string; children?: React.ReactNode }, { error: any }> {
+class Boundary extends React.Component<
+  { label: string; children?: React.ReactNode; resetKey?: unknown },
+  { error: any }
+> {
   constructor(props: any) {
     super(props)
     this.state = { error: null }
@@ -353,12 +357,26 @@ class Boundary extends React.Component<{ label: string; children?: React.ReactNo
   componentDidCatch(error: any) {
     reportError(`render:${this.props.label}`, error)
   }
+  /**
+   * 出错后如果外部状态变了（换项目、换视图、重扫），自动清掉错误再试一次。
+   * 以前 fallback 会一直挂着，用户必须手动刷新窗口才能恢复。
+   */
+  componentDidUpdate(prev: any) {
+    if (this.state.error && prev.resetKey !== this.props.resetKey) {
+      this.setState({ error: null })
+    }
+  }
   render() {
     if (this.state.error) {
       return (
         <div className="cm-root" style={{ padding: 24 }}>
-          <div className="cm-error" style={{ margin: 0 }}>
-            codemind 渲染失败：{String(this.state.error?.message ?? this.state.error)}
+          <div className="cm-error" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ flex: 1 }}>
+              CodeMind 渲染失败：{String(this.state.error?.message ?? this.state.error)}
+            </span>
+            <Btn variant="ghost" onClick={() => this.setState({ error: null })}>
+              重试
+            </Btn>
           </div>
         </div>
       )
@@ -388,13 +406,16 @@ function useSlotState(props: any): State | null {
     (onChange: () => void) => (typeof store?.subscribe === 'function' ? store.subscribe(onChange) : () => {}),
     [store],
   )
-  const getSnapshot = React.useCallback(() => (typeof store?.getSnapshot === 'function' ? store.getSnapshot() : null), [store])
-  const state = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
-  if (state) return state
-  // 兜底：万一宿主把 store 换成了派生的 hook，仍然尝试用它
-  const hook = props?.useCodeMind || props?.useCodemind || props?.useCodemap || props?.useAriadne
-  if (typeof hook === 'function') return hook((snapshot: State) => snapshot)
-  return null
+  const getSnapshot = React.useCallback(
+    () => (typeof store?.getSnapshot === 'function' ? store.getSnapshot() : null),
+    [store],
+  )
+  // 两条路径都必须在**同一次渲染里无条件调用**，否则 hook 数量会随数据变化，
+  // React 抛 #300（整块面板崩掉、必须刷新才能恢复）。
+  const derived = props?.useCodeMind || props?.useCodemind || props?.useCodemap || props?.useAriadne || null
+  const storeState = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  const derivedState = derived ? derived((snapshot: State) => snapshot) : null
+  return storeState || derivedState
 }
 
 function MainSlot(props: any) {
@@ -404,7 +425,7 @@ function MainSlot(props: any) {
   }, [])
   if (!state) return <div className="cm-root" style={{ padding: 24 }}><div className="cm-error">codemind: useCodeMind 未注入</div></div>
   return (
-    <Boundary label="main">
+    <Boundary label="main" resetKey={`${state?.snapshot?.active?.root || ""}:${state?.snapshot?.revision || 0}:${state?.activeView || ""}`}>
       <MainPage state={state} actions={slotApi(props)} hostLanguage={props.hostLanguage} />
     </Boundary>
   )
@@ -414,7 +435,7 @@ function InlineSlot(props: any) {
   const state = useSlotState(props)
   if (!state) return <div className="cm-root cm-inline" style={{ padding: 24 }}><div className="cm-error">codemind: useCodeMind 未注入</div></div>
   return (
-    <Boundary label="inline">
+    <Boundary label="inline" resetKey={`${state?.snapshot?.active?.root || ""}:${state?.snapshot?.revision || 0}`}>
       <InlinePage
         state={state}
         actions={slotApi(props)}
@@ -428,7 +449,7 @@ function RightSlot(props: any) {
   const state = useSlotState(props)
   if (!state) return <div className="cm-root cm-right" style={{ padding: 16 }}><div className="cm-error">codemind: useCodeMind 未注入</div></div>
   return (
-    <Boundary label="right">
+    <Boundary label="right" resetKey={`${state?.snapshot?.revision || 0}:${state?.node?.id || ""}`}>
       <RightPane state={state} actions={slotApi(props)} hostLanguage={props.hostLanguage} onOpenPanel={props.onOpenPanel} />
     </Boundary>
   )
@@ -440,7 +461,7 @@ function SettingsSlot(props: any) {
   const tr = React.useMemo(() => makeT(lang), [lang])
   if (!state) return <div className="cm-settings"><div className="cm-error">codemind: useCodeMind 未注入</div></div>
   return (
-    <Boundary label="settings">
+    <Boundary label="settings" resetKey={state?.snapshot?.revision || 0}>
       <SettingsSection state={state} tr={tr} api={slotApi(props)} />
     </Boundary>
   )

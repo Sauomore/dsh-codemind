@@ -4,7 +4,7 @@ import { CodeMindMark, OpenIcon, RefreshIcon, SparkIcon, VIEW_ICONS, KIND_COLORS
 import { Btn, Chip, Empty, IconBtn } from './ui'
 import { DetailDrawer } from './detail'
 import { Markdown } from './md'
-import { GraphPage, OverviewPage, StatusPill, ViewTabs, kindLabel, type Actions } from './pages'
+import { GraphPage, OverviewPage, ProjectPicker, StatusPill, ViewTabs, kindLabel, type Actions } from './pages'
 import { detectLang, makeT, type Lang } from './i18n'
 import type { State } from './bridge'
 
@@ -40,18 +40,11 @@ export function TopBar(props: { state: State; tr: (k: string) => string; actions
   const { state, tr, actions } = props
   const project = projectLine(state)
   const [switching, setSwitching] = React.useState(false)
-  const [value, setValue] = React.useState('')
-  const submit = () => {
-    const next = value.trim()
-    if (next) actions.activate(next)
-    setSwitching(false)
-    setValue('')
-  }
   return (
     <div className="cm-topbar" style={{ flexWrap: 'wrap' }}>
       <div className="cm-brand">
         <span className="cm-logo"><CodeMindMark size={16} active /></span>
-        <span className="cm-title">codemind</span>
+        <span className="cm-title">CodeMind</span>
       </div>
       {project ? (
         <div className="cm-project">
@@ -76,21 +69,16 @@ export function TopBar(props: { state: State; tr: (k: string) => string; actions
         </>
       ) : null}
       {switching ? (
-        <div style={{ flexBasis: '100%', display: 'flex', gap: 8, paddingTop: 6 }}>
-          <input
-            className="cm-input"
-            style={{ fontFamily: 'var(--dsh-font-family-code, ui-monospace, monospace)', fontSize: 11.5 }}
-            value={value}
-            placeholder={tr('pathPlaceholder')}
-            onChange={(e) => setValue(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') submit()
-              if (e.key === 'Escape') setSwitching(false)
-            }}
-            autoFocus
+        <div style={{ flexBasis: '100%', paddingTop: 6 }}>
+          {/* 和总览页共用同一个切换组件：等结果、显示回显、失败就地报错。
+              之前这里是 fire-and-forget，点完立刻关掉输入框，失败也看不出来。 */}
+          <ProjectPicker
+            tr={tr}
+            onPick={actions.activate}
+            activeRoot={state.snapshot?.active?.root}
+            workspace={state.snapshot?.sessionCwd || state.snapshot?.suggestedRoot}
+            lastSwitch={state.lastSwitch}
           />
-          <Btn variant="primary" onClick={submit}>{tr('scanNow')}</Btn>
-          <Btn variant="ghost" onClick={() => setSwitching(false)}>{tr('cancel')}</Btn>
         </div>
       ) : null}
     </div>
@@ -119,8 +107,8 @@ export function MainPage(props: { state: State; actions: Actions; hostLanguage: 
         <div className="cm-main">
           {state.snapshot?.active ? <ViewTabs state={state} tr={tr} onPick={onPick} /> : null}
           {view === 'overview'
-            ? <OverviewPage state={state} actions={actions} tr={tr} lang={'zh'} />
-            : <GraphPage state={state} actions={actions} tr={tr} view={view} />}
+            ? <OverviewPage key={`ov:${state.refreshToken || 0}`} state={state} actions={actions} tr={tr} lang={'zh'} />
+            : <GraphPage key={`${view}:${state.refreshToken || 0}`} state={state} actions={actions} tr={tr} view={view} />}
         </div>
         {state.node || state.nodeLoading ? (
           <DetailDrawer
@@ -148,7 +136,7 @@ export function InlinePage(props: { state: State; actions: Actions; hostLanguage
       <div className="cm-topbar" style={{ minHeight: 44, paddingTop: 0 }}>
         <div className="cm-brand">
           <span className="cm-logo" style={{ width: 22, height: 22, borderRadius: 7 }}><CodeMindMark size={14} active /></span>
-          <span className="cm-title" style={{ fontSize: 13 }}>codemind</span>
+          <span className="cm-title" style={{ fontSize: 13 }}>CodeMind</span>
         </div>
         {projectLine(state) ? <span className="cm-project-name">{projectLine(state)!.name}</span> : null}
         <div className="cm-spacer" />
@@ -161,8 +149,8 @@ export function InlinePage(props: { state: State; actions: Actions; hostLanguage
       <div className="cm-body">
         <div className="cm-main">
           {view === 'overview'
-            ? <OverviewPage state={state} actions={actions} tr={tr} lang={'zh'} compact />
-            : <GraphPage state={state} actions={actions} tr={tr} view={view} compact />}
+            ? <OverviewPage key={`ov:${state.refreshToken || 0}`} state={state} actions={actions} tr={tr} lang={'zh'} compact />
+            : <GraphPage key={`${view}:${state.refreshToken || 0}`} state={state} actions={actions} tr={tr} view={view} compact />}
         </div>
         {state.node || state.nodeLoading ? (
           <DetailDrawer

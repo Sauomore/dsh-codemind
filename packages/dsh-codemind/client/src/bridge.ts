@@ -34,6 +34,8 @@ export type Snapshot = {
   overlay: { dir: string; file: string; views: number; notes: number; updatedAt: number } | null
   focus: { view: string | null; nodeId: string | null; nonce: number; open?: boolean } | null
   suggestedRoot?: string | null
+  /** 宿主自动识别到的当前对话工作区。 */
+  sessionCwd?: string | null
   views: string[]
 }
 
@@ -100,6 +102,10 @@ export type State = {
   connected: boolean
   focusNonce: number
   aiText: Record<string, string>
+  /** 每次切换项目 +1：界面据此强制重建，绕开任何缓存。 */
+  refreshToken: number
+  /** 最近一次项目切换的结果，供扫描区回显。 */
+  lastSwitch?: { root: string; ok: boolean; at: number; message?: string } | null
 }
 
 const EMPTY: State = {
@@ -114,6 +120,8 @@ const EMPTY: State = {
   connected: false,
   focusNonce: 0,
   aiText: {},
+  refreshToken: 0,
+  lastSwitch: null,
 }
 
 /**
@@ -306,9 +314,10 @@ export class codemindStore {
     ])
   }
 
-  private applySnapshot(snapshot: Snapshot) {
-    // 扫描进度每 240ms 推一次；跟界面无关的重复帧直接丢掉，别让整棵树跟着重渲染
-    if (this.signatureOf(this.state.snapshot) === this.signatureOf(snapshot)) return
+  private applySnapshot(snapshot: Snapshot, opts: { force?: boolean } = {}) {
+    // 扫描进度每 240ms 推一次；跟界面无关的重复帧直接丢掉，别让整棵树跟着重渲染。
+    // force：切换项目时即使签名相同也必须应用（否则第一次点击会被丢掉）。
+    if (!opts.force && this.signatureOf(this.state.snapshot) === this.signatureOf(snapshot)) return
     const activeView = this.state.activeView && snapshot.views?.includes(this.state.activeView)
       ? this.state.activeView
       : this.viewFor(snapshot)
@@ -320,7 +329,7 @@ export class codemindStore {
       graphs: sameProject ? this.state.graphs : {},
     })
     if (snapshot.active && !this.state.graphs[activeView]) {
-      this.loadView(activeView).catch(() => {})
+      this.loadView(activeView, { force: !sameProject }).catch(() => {})
     }
   }
 
@@ -368,26 +377,77 @@ export class codemindStore {
     this.update({ error: null })
   }
 
-  async activate(root: string | null) {
+  /**
+   * 切换项目。
+   *
+   * 返回 Promise<boolean>：成功 true、失败 false，并**同时**清掉上一次的 error。
+   * 以前这里是 fire-and-forget，失败只往全局 error 里塞一条，扫描区既没有反馈也
+   * 不会恢复，用户看到的就是“切不动、要刷新一次才行”。
+   */
+  async activate(root: string | null): Promise<boolean> {
+    // 先清错误：切换动作本身就是一次重试，旧的失败信息不该继续挂着
+    if (this.state.error) this.update({ error: null })
+    this.update({ busy: true })
     try {
+      const before = this.state.snapshot?.active?.root || null
       const snapshot = await rpc<Snapshot>('activate', { root })
-      this.applySnapshot(snapshot)
+      const changed = before !== (snapshot.active?.root || null)
+      this.applySnapshot(snapshot, { force: changed })
       if (snapshot.active) {
-        await this.loadView(this.viewFor(snapshot))
+        // 换项目后必须强制重载当前视图：旧图的 revision 可能和新快照撞上
+        await this.loadView(this.viewFor(snapshot), { force: changed })
       }
+      // 强制刷新：清空所有视图缓存 + 递增令牌让界面整块重建。
+      // 不论缓存/去重/签名怎么判定，切换后一定看到新项目（用户要求“切换时强制刷新”）。
+      this.update({
+        busy: false,
+        graphs: {},
+        refreshToken: (this.state.refreshToken || 0) + 1,
+      })
+      // 清空后立刻重新拉当前视图，避免闪一下空页
+      this.loadView(this.viewFor(snapshot), { force: true }).catch(() => {})
+      this.update({ lastSwitch: { root: snapshot.active?.root || String(root || ''), ok: true, at: Date.now() } })
+
+      // 兜底：切换后给 2 秒。若当前视图仍没有图、也不在加载中，说明这条路走不通，
+      // 直接整页重载一次——这就是“切换时强制刷新”，保证用户不会卡在旧画面上。
+      const token = this.state.refreshToken
+      setTimeout(() => {
+        try {
+          if (this.state.refreshToken !== token) return
+          if (!this.state.snapshot?.active) return
+          const view = this.viewFor(this.state.snapshot)
+          if (!this.state.graphs[view] && !this.state.busy) {
+            this.toast('正在刷新以应用新项目…')
+            setTimeout(() => {
+              try {
+                window.location.reload()
+              } catch {
+                /* 非浏览器环境忽略 */
+              }
+            }, 150)
+          }
+        } catch {
+          /* ignore */
+        }
+      }, 2000)
+      return true
     } catch (error: any) {
-      this.update({ error: String(error?.message ?? error) })
+      const message = String(error?.message ?? error)
+      this.update({ error: message, busy: false, lastSwitch: { root: String(root || ''), ok: false, at: Date.now(), message } })
+      return false
     }
   }
 
-  async loadView(view: string) {
+  async loadView(view: string, opts: { force?: boolean } = {}) {
     const snapshot = this.state.snapshot
     if (!snapshot?.active) return
     const cached = this.state.graphs[view]
-    if (cached && cached.revision === snapshot.revision) return
+    // force：切换项目时必须绕过缓存。旧项目的图 revision 可能恰好和新快照相同，
+    // 走缓存就会「点一次没反应、点第二次才刷新」。
+    if (!opts.force && cached && cached.revision === snapshot.revision) return
     // 同一个 (视图, 版本) 只允许一个在途请求：重复调用直接复用，避免连点导致反复重排
     const key = `${view}@${snapshot.revision}`
-    const inflight = this.viewRequests.get(key)
+    const inflight = opts.force ? undefined : this.viewRequests.get(key)
     if (inflight) return inflight
     this.update({ busy: true })
     const request = (async () => {

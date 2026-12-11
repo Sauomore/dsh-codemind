@@ -11,7 +11,7 @@
 // 这是未授权访问，已修掉。
 import { interpret, listProviders, probeStream, resolveModel } from './llm.js'
 import { VIEW_IDS } from './defaults.js'
-import { cacheDir } from './fsx.js'
+import { cacheDir, settingsFile } from './fsx.js'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createRequire } from 'node:module'
@@ -59,35 +59,63 @@ export function isInside(parent, child) {
 /**
  * 求这次调用被允许的工作区根目录。
  *
- * 顺序：请求里显式带的会话 id → 会话列表里唯一/第一个会话 → 宿主的默认目录。
- * 都拿不到就返回 null，调用方必须拒绝。
+ * 顺序（越靠前越“属于这次调用”）：
+ *   1. 请求里带的 sessionId → 该会话的 cwd
+ *   2. 宿主当前所有活跃会话的 cwd（桌面版就一个会话，通常是用户打开的项目）
+ *   3. 宿主 workspace 服务的根
+ *   4. workingDirectory.defaultDirectory（最后兜底，通常是宿主启动目录）
+ *
+ * 拿不到任何目录时返回空数组，调用方必须拒绝。
  */
-export function allowedRoots(ctx, sessionId) {
+export function allowedRoots(ctx, sessionId, app) {
   const roots = []
+  const push = (value) => {
+    if (typeof value === 'string' && value.trim() && path.isAbsolute(value)) roots.push(value)
+  }
+  /** 会话的工作区可能挂在 cwd、header.cwd 或投影上，逐一尝试。 */
+  const cwdOf = (session) => {
+    if (!session) return
+    push(session.cwd)
+    push(session.header?.cwd)
+    push(session.workingDirectory)
+    push(session.workspace?.root)
+  }
+
+  // 0. 当前对话的工作区（agent 调用工具时记录）+ 上次用过的项目
+  push(app?.sessionCwd)
+  push(app?.settings?.get?.().lastProject)
+
+  // 1. 宿主里所有会话的工作区：这些就是“用户自己打开过的对话目录”，
+  //    不该只取最后一个——多开几个对话时会把正常目录误判成越界。
   try {
     const sessions = ctx?.sessions
     if (sessions && typeof sessions.get === 'function' && typeof sessionId === 'string' && sessionId) {
-      const one = sessions.get(sessionId)
-      if (one?.cwd) roots.push(one.cwd)
+      cwdOf(sessions.get(sessionId))
     }
     if (sessions && typeof sessions.list === 'function') {
-      for (const session of sessions.list() || []) {
-        if (session?.cwd) roots.push(session.cwd)
-      }
+      for (const session of sessions.list() || []) cwdOf(session)
     }
   } catch {
     /* 会话服务不可用 */
   }
-  // 宿主默认目录：没有会话时的兜底（仍然是宿主自己认定的目录，不是用户任意输入）
+
   try {
-    const wd = ctx?.get?.('workingDirectory')
-    const fallback = wd?.defaultDirectory
-    if (typeof fallback === 'string' && path.isAbsolute(fallback)) roots.push(fallback)
+    const workspace = ctx?.get?.('workspace')
+    push(workspace?.root)
+    push(workspace?.current?.())
   } catch {
     /* 服务不存在 */
   }
-  const unique = [...new Set(roots.filter((r) => typeof r === 'string' && path.isAbsolute(r)))]
-  return unique
+
+  // 兜底：宿主默认目录（不是用户任意输入，仍然由宿主认定）
+  try {
+    const wd = ctx?.get?.('workingDirectory')
+    push(wd?.defaultDirectory)
+  } catch {
+    /* 服务不存在 */
+  }
+
+  return [...new Set(roots)]
 }
 
 /**
@@ -182,7 +210,7 @@ async function readNodeBody(req, limit = 4 * 1024 * 1024) {
 function makeDispatcher(ctx, app) {
   /** 把请求的 root 夹到“调用会话授权的工作区”里；越界直接抛错。 */
   const guard = (sessionId, root) => {
-    const roots = allowedRoots(ctx, sessionId)
+    const roots = allowedRoots(ctx, sessionId, app)
     if (!roots.length) {
       throw new Error('codemind: 没有可用的会话工作区，拒绝访问（请先在 DSH 里打开一个会话/工作区）')
     }
@@ -190,14 +218,20 @@ function makeDispatcher(ctx, app) {
       // 未指定目录：只允许用当前已激活项目，且它本身必须仍在工作区内
       if (!app.activeRoot) return null
       if (!roots.some((r) => isInside(r, app.activeRoot))) {
-        throw new Error(`codemind: 当前项目 ${app.activeRoot} 不在会话授权的工作区内`)
+        throw new Error(
+          `codemind: 当前项目 ${app.activeRoot} 不在会话授权的工作区内（允许：${roots.join(', ')}）。` +
+            `请在 DSH 里把该目录设为当前工作区后重试。`,
+        )
       }
       return null
     }
     const wanted = String(root)
     if (!path.isAbsolute(wanted)) throw new Error('codemind: root 必须是绝对路径')
     if (!roots.some((r) => isInside(r, wanted))) {
-      throw new Error(`codemind: ${wanted} 不在会话授权的工作区内（允许：${roots.join(', ')}）`)
+      throw new Error(
+        `codemind: ${wanted} 不在会话授权的工作区内（允许：${roots.join(', ')}）。` +
+          `这是宿主鉴权要求：只能扫描当前会话工作区及其子目录。`,
+      )
     }
     return wanted
   }
@@ -207,14 +241,40 @@ function makeDispatcher(ctx, app) {
     const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : undefined
     // 计数：排查“某个命令被反复调用”这类循环问题
     app.commands[cmd] = (app.commands[cmd] || 0) + 1
+    // 追踪切换类命令：出问题时能直接看到“到没到宿主、结果如何”，不用靠猜
+    const trace = (outcome, detail) => {
+      if (!['activate', 'scan', 'workspaces', 'hello', 'state'].includes(cmd)) return
+      try {
+        const file = path.join(path.dirname(settingsFile()), 'rpc.log')
+        const line = `${new Date().toISOString()} ${cmd} ${outcome} ${detail} roots=${allowedRoots(ctx, sessionId, app).join('|')}\n`
+        fs.appendFile(file, line).catch(() => {})
+      } catch {
+        /* 追踪失败不影响主流程 */
+      }
+    }
+    try {
+      const result = await dispatchInner(body)
+      const active = result && typeof result === 'object' ? (result.active?.root ?? null) : null
+      trace('ok', `root=${JSON.stringify(body?.root ?? null)} active=${JSON.stringify(active)}`)
+      return result
+    } catch (error) {
+      trace('error', `root=${JSON.stringify(body?.root ?? null)} msg=${String(error?.message ?? error).slice(0, 160)}`)
+      throw error
+    }
+  }
+
+  async function dispatchInner(body) {
+    const cmd = String(body?.cmd || '')
+    const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : undefined
     switch (cmd) {
       case 'hello':
       case 'state':
         return app.snapshot()
       case 'activate':
-        // A 方案：只允许激活落在调用会话工作区里的目录
-        app.activate(guard(sessionId, body.root ?? null))
-        return app.snapshot()
+        // A 方案：只允许激活落在调用会话工作区里的目录。
+        // 必须 await：activate 内部要读缓存/overlay，不 await 会立刻返回**旧快照**，
+        // 前端就表现为「点一次没反应，点第二次才对」。
+        return await app.activate(guard(sessionId, body.root ?? null))
       case 'scan':
         // 扫描即读盘：没有激活项目时，必须显式给出一个在工作区内的目录
         if (!app.activeRoot) guard(sessionId, body.root ?? null)
@@ -226,7 +286,7 @@ function makeDispatcher(ctx, app) {
         return app.nodeDetail(body.id)
       case 'workspaces':
         // 只读诊断：这条命令实际能看到哪些工作区，便于排查“目录被拒”
-        return { allowed: allowedRoots(ctx, sessionId), active: app.activeRoot }
+        return { allowed: allowedRoots(ctx, sessionId, app), active: app.activeRoot }
       case 'settings': {
         if (body.patch && typeof body.patch === 'object') {
           const next = await app.settings.patch(body.patch)
@@ -501,7 +561,7 @@ export function attachHttp(ctx, app, log = () => {}) {
         clients: app.subscribers.size,
         clientReport: app.clientReport || null,
         commands: { ...app.commands },
-        workspaces: allowedRoots(ctx).length,
+        workspaces: allowedRoots(ctx, undefined, app).length,
         version: PLUGIN_VERSION,
       })
     },
