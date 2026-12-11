@@ -116,6 +116,23 @@ const EMPTY: State = {
   aiText: {},
 }
 
+/**
+ * 客户端把宿主会话 id 带上去：Host 侧据此确定“调用会话授权的工作区”，
+ * 越界的目录会被拒绝（A 方案）。拿不到会话 id 时 Host 会退回宿主默认目录。
+ */
+function currentSessionId(): string | undefined {
+  try {
+    const anyWin = window as any
+    const fromHost = anyWin.__DSH_BOOT__?.sessionId ?? anyWin.__DSH_SESSION_ID__
+    if (typeof fromHost === 'string' && fromHost) return fromHost
+    const match = String(location.hash || '').match(/session[=/]([\w-]{6,})/i)
+    if (match) return match[1]
+  } catch {
+    /* 拿不到就算了，Host 侧会退回默认工作区 */
+  }
+  return undefined
+}
+
 export async function rpc<T = unknown>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   let lastError: unknown = null
   // 插件热重载/宿主重启的窗口期里可能有短暂的 404/405/5xx，重试一次比把错误糊到界面上好
@@ -124,7 +141,7 @@ export async function rpc<T = unknown>(cmd: string, args: Record<string, unknown
       const res = await fetch('/codemind/rpc', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ cmd, ...args }),
+        body: JSON.stringify({ cmd, sessionId: currentSessionId(), ...args }),
       })
       let payload: any = null
       try {

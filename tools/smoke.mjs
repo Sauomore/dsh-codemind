@@ -1,14 +1,24 @@
 // 端到端冒烟测试：不依赖浏览器，直接走 /codemind/rpc。
 // 用法：node tools/smoke.mjs [projectRoot]
+//
+// 注意：0.1.3 起 RPC 要求宿主会话鉴权（A 方案），裸调会被 401 拒绝。
+// 本机自检时用 DSH_COOKIE 提供一个有效的 dsh-auth-* cookie。
 const BASE = process.env.CODEMIND_BASE || 'http://127.0.0.1:51983'
+const COOKIE = process.env.DSH_COOKIE || ''
 
 async function rpc(cmd, args = {}) {
+  const headers = { 'content-type': 'application/json' }
+  if (COOKIE) headers.cookie = COOKIE
   const res = await fetch(`${BASE}/codemind/rpc`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers,
     body: JSON.stringify({ cmd, ...args }),
   })
-  const payload = await res.json()
+  const text = await res.text()
+  if (res.status === 401 || res.status === 403) {
+    throw new Error(`${cmd}: HTTP ${res.status} —— RPC 需要宿主会话鉴权，请用 DSH_COOKIE 提供 dsh-auth-* cookie`)
+  }
+  const payload = JSON.parse(text)
   if (!payload.ok) throw new Error(`${cmd}: ${payload.error}`)
   return payload.data
 }

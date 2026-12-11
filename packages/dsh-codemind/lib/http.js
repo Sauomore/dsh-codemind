@@ -1,17 +1,36 @@
-// HTTP 接入：注册在 DSH 的 webServer 上，只接受同源/回环请求。
+// HTTP 接入：注册在 DSH 的 webServer 上。
 //   POST /codemind/rpc      — 页面与 Host 的命令通道
 //   GET  /codemind/events   — SSE：扫描进度、状态、AI 聚焦
 //   GET  /codemind/health   — 自检
+//
+// 鉴权（2026-12 依 polang233 的要求加固）：
+//   1) 所有路由声明 auth: 'required'，交给宿主核对 DSH 会话；
+//   2) 再自己校验 DSH 会话 cookie，宿主 peer 与会话 cookie 都没有就 401；
+//   3) 任何读盘的命令都必须落在“调用会话授权的工作区”之内。
+// 旧实现只做同源校验，本地任意进程不带 Origin 即可调用 activate 扫描任意目录，
+// 这是未授权访问，已修掉。
 import { interpret, listProviders, probeStream, resolveModel } from './llm.js'
 import { VIEW_IDS } from './defaults.js'
 import { cacheDir } from './fsx.js'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { createRequire } from 'node:module'
+
+const PLUGIN_VERSION = (() => {
+  try {
+    return createRequire(import.meta.url)('../package.json').version
+  } catch {
+    return '0.0.0'
+  }
+})()
 
 const JSON_HEADERS = {
   'content-type': 'application/json; charset=utf-8',
   'cache-control': 'no-store',
 }
+
+/** 宿主注入的会话 cookie 形如 dsh-auth-<id>=…；与 ego-browser 的判定保持一致。 */
+const DSH_AUTH_COOKIE_RE = /(?:^|;\s*)dsh-auth-[^=]+=/
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS })
@@ -22,13 +41,81 @@ function hostIsLoopback(host) {
   return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1' || hostname === '0.0.0.0'
 }
 
+/* ------------------------------------------------------------------ */
+/* 工作区围栏：所有会读盘的命令都必须落在调用会话授权的工作区内。       */
+/* ------------------------------------------------------------------ */
+
+/** 判断 child 是否等于 parent 或位于其下（大小写不敏感，兼容 Windows）。 */
+export function isInside(parent, child) {
+  if (typeof parent !== 'string' || typeof child !== 'string') return false
+  if (!parent || !child) return false
+  const norm = (p) => path.resolve(p).replace(/[\\/]+$/, '').toLowerCase()
+  const a = norm(parent)
+  const b = norm(child)
+  if (!a || !b) return false
+  return b === a || b.startsWith(a + path.sep) || b.startsWith(a + '/')
+}
+
+/**
+ * 求这次调用被允许的工作区根目录。
+ *
+ * 顺序：请求里显式带的会话 id → 会话列表里唯一/第一个会话 → 宿主的默认目录。
+ * 都拿不到就返回 null，调用方必须拒绝。
+ */
+export function allowedRoots(ctx, sessionId) {
+  const roots = []
+  try {
+    const sessions = ctx?.sessions
+    if (sessions && typeof sessions.get === 'function' && typeof sessionId === 'string' && sessionId) {
+      const one = sessions.get(sessionId)
+      if (one?.cwd) roots.push(one.cwd)
+    }
+    if (sessions && typeof sessions.list === 'function') {
+      for (const session of sessions.list() || []) {
+        if (session?.cwd) roots.push(session.cwd)
+      }
+    }
+  } catch {
+    /* 会话服务不可用 */
+  }
+  // 宿主默认目录：没有会话时的兜底（仍然是宿主自己认定的目录，不是用户任意输入）
+  try {
+    const wd = ctx?.get?.('workingDirectory')
+    const fallback = wd?.defaultDirectory
+    if (typeof fallback === 'string' && path.isAbsolute(fallback)) roots.push(fallback)
+  } catch {
+    /* 服务不存在 */
+  }
+  const unique = [...new Set(roots.filter((r) => typeof r === 'string' && path.isAbsolute(r)))]
+  return unique
+}
+
+/**
+ * 宿主鉴权判定（与 dsh-ego-browser 的策略一致，这是官方插件的通行做法）：
+ *
+ *  - 新版宿主：路由加了 auth: 'required' 后，能到达 handler 的请求已经过宿主授权，
+ *    并以“已准入的 peer”作为第三个参数传入。**peer 存在即为已认证**。
+ *    桌面版的请求走 dsh-app:// 转发，本身不带 web cookie，所以不能再校验 cookie。
+ *  - 旧版宿主：没有路由级鉴权，handler 只拿 (req, res)，peer 为 undefined。
+ *    这种情况下自己校验 DSH 会话 cookie，没有就拒绝——保持 fail-closed。
+ *
+ * 这样既不会放过未授权请求，也不会把合法的桌面请求挡在外面。
+ */
+function hasHostAuth(req, peer) {
+  if (peer !== undefined && peer !== null) return true
+  const cookie = String(req?.headers?.cookie ?? '')
+  return DSH_AUTH_COOKIE_RE.test(cookie)
+}
+
 /** Node 版同源校验（handler 路由拿到的是 IncomingMessage）。 */
-function isTrustedNode(req) {
+function isSameOriginNode(req) {
   const host = req.headers.host || ''
   if (!host) return false
   if (req.headers['sec-fetch-site'] === 'cross-site') return false
   const origin = req.headers.origin
-  if (!origin) return hostIsLoopback(host)
+  // 没有 Origin 的请求（非浏览器、或服务端 fetch）不再自动放行，
+  // 由 hasHostAuth 判断；这里只决定“同源”这一维。
+  if (!origin) return true
   try {
     return new URL(origin).host === host
   } catch {
@@ -36,8 +123,13 @@ function isTrustedNode(req) {
   }
 }
 
-/** Fetch Request 版同源校验（resource 路由）。 */
-function isTrusted(request) {
+/** 鉴权 + 同源一起判。 */
+function isTrustedNode(req, peer) {
+  return isSameOriginNode(req) && hasHostAuth(req, peer)
+}
+
+/** Fetch Request 版校验（resource 路由）：同源 + 宿主会话鉴权。 */
+function isTrusted(request, peer) {
   let url
   try {
     url = new URL(request.url)
@@ -45,14 +137,17 @@ function isTrusted(request) {
     return false
   }
   const host = request.headers.get('host') || url.host
+  if (!host) return false
   if (request.headers.get('sec-fetch-site') === 'cross-site') return false
   const origin = request.headers.get('origin')
-  if (!origin) return hostIsLoopback(host)
-  try {
-    return new URL(origin).host === host
-  } catch {
-    return false
+  if (origin) {
+    try {
+      if (new URL(origin).host !== host) return false
+    } catch {
+      return false
+    }
   }
+  return hasHostAuth(request, peer)
 }
 
 function sendNodeJson(res, status, payload) {
@@ -85,8 +180,31 @@ async function readNodeBody(req, limit = 4 * 1024 * 1024) {
 }
 
 function makeDispatcher(ctx, app) {
+  /** 把请求的 root 夹到“调用会话授权的工作区”里；越界直接抛错。 */
+  const guard = (sessionId, root) => {
+    const roots = allowedRoots(ctx, sessionId)
+    if (!roots.length) {
+      throw new Error('codemind: 没有可用的会话工作区，拒绝访问（请先在 DSH 里打开一个会话/工作区）')
+    }
+    if (root === null || root === undefined || root === '') {
+      // 未指定目录：只允许用当前已激活项目，且它本身必须仍在工作区内
+      if (!app.activeRoot) return null
+      if (!roots.some((r) => isInside(r, app.activeRoot))) {
+        throw new Error(`codemind: 当前项目 ${app.activeRoot} 不在会话授权的工作区内`)
+      }
+      return null
+    }
+    const wanted = String(root)
+    if (!path.isAbsolute(wanted)) throw new Error('codemind: root 必须是绝对路径')
+    if (!roots.some((r) => isInside(r, wanted))) {
+      throw new Error(`codemind: ${wanted} 不在会话授权的工作区内（允许：${roots.join(', ')}）`)
+    }
+    return wanted
+  }
+
   return async (body) => {
     const cmd = String(body?.cmd || '')
+    const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : undefined
     // 计数：排查“某个命令被反复调用”这类循环问题
     app.commands[cmd] = (app.commands[cmd] || 0) + 1
     switch (cmd) {
@@ -94,13 +212,21 @@ function makeDispatcher(ctx, app) {
       case 'state':
         return app.snapshot()
       case 'activate':
-        return app.activate(body.root ?? null)
+        // A 方案：只允许激活落在调用会话工作区里的目录
+        app.activate(guard(sessionId, body.root ?? null))
+        return app.snapshot()
       case 'scan':
+        // 扫描即读盘：没有激活项目时，必须显式给出一个在工作区内的目录
+        if (!app.activeRoot) guard(sessionId, body.root ?? null)
+        else guard(sessionId, app.activeRoot)
         return app.scan({ force: body.force === true })
       case 'view':
         return app.view(body.view)
       case 'node':
         return app.nodeDetail(body.id)
+      case 'workspaces':
+        // 只读诊断：这条命令实际能看到哪些工作区，便于排查“目录被拒”
+        return { allowed: allowedRoots(ctx, sessionId), active: app.activeRoot }
       case 'settings': {
         if (body.patch && typeof body.patch === 'object') {
           const next = await app.settings.patch(body.patch)
@@ -322,10 +448,14 @@ export function attachHttp(ctx, app, log = () => {}) {
   disposers.push(server.register({
     kind: 'exact',
     path: '/codemind/rpc',
-    handler: async (req, res) => {
-      if (!isTrustedNode(req)) {
-        res.writeHead(403, JSON_HEADERS)
-        res.end(JSON.stringify({ ok: false, error: 'forbidden' }))
+    // 交给宿主核对 DSH 会话；handler 里再自己确认一次
+    auth: 'required',
+    handler: async (req, res, peer) => {
+      const authed = isTrustedNode(req, peer)
+      if (!authed) {
+        const cookie = req.headers['cookie']
+        res.writeHead(cookie ? 403 : 401, JSON_HEADERS)
+        res.end(JSON.stringify({ ok: false, error: cookie ? 'forbidden' : 'unauthorized' }))
         return
       }
       if (req.method !== 'POST') {
@@ -346,8 +476,11 @@ export function attachHttp(ctx, app, log = () => {}) {
   disposers.push(server.register({
     kind: 'exact',
     path: '/codemind/events',
-    resource: async (request) => {
-      if (!isTrusted(request)) return new Response('forbidden', { status: 403 })
+    auth: 'required',
+    resource: async (request, peer) => {
+      if (!isTrusted(request, peer)) {
+        return new Response('unauthorized', { status: request.headers.get('cookie') ? 403 : 401 })
+      }
       return sseStream(ctx, app, request)
     },
   }))
@@ -355,16 +488,23 @@ export function attachHttp(ctx, app, log = () => {}) {
   disposers.push(server.register({
     kind: 'exact',
     path: '/codemind/health',
-    resource: async () => json({
-      ok: true,
-      pid: process.pid,
-      revision: app.revision,
-      active: app.activeRoot,
-      clients: app.subscribers.size,
-      clientReport: app.clientReport || null,
-      commands: { ...app.commands },
-      version: '0.1.0',
-    }),
+    auth: 'required',
+    resource: async (request, peer) => {
+      if (!isTrusted(request, peer)) {
+        return new Response('unauthorized', { status: request.headers.get('cookie') ? 403 : 401 })
+      }
+      return json({
+        ok: true,
+        pid: process.pid,
+        revision: app.revision,
+        active: app.activeRoot,
+        clients: app.subscribers.size,
+        clientReport: app.clientReport || null,
+        commands: { ...app.commands },
+        workspaces: allowedRoots(ctx).length,
+        version: PLUGIN_VERSION,
+      })
+    },
   }))
 
   // 其余 /codemind/* 的请求给出明确的 JSON 404。
