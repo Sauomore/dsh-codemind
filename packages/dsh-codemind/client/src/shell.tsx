@@ -131,6 +131,31 @@ export function InlinePage(props: { state: State; actions: Actions; hostLanguage
   const { state, actions } = props
   const [tr] = useTr(state, props.hostLanguage)
   const view = state.activeView || 'overview'
+  const autoRef = React.useRef('')
+
+  // 点开「CM授权」页签即视为授权：自动把当前会话的工作区交给 CodeMind 分析，
+  // 并把页面切到图视图。用户不需要再点第二次按钮。
+  React.useEffect(() => {
+    const ws = String(state.snapshot?.workspaceRoot || state.snapshot?.sessionCwd || '').trim()
+    if (!ws) return
+    const norm = (p) => String(p || '').replace(/\\/g, '/').toLowerCase()
+    const active = state.snapshot?.active?.root || ''
+    if (active && norm(active) === norm(ws)) {
+      // 已授权：缺图就补一次分析
+      if (!state.graphs[state.activeView] && !state.busy) actions.scan?.()
+      return
+    }
+    if (autoRef.current === ws) return
+    autoRef.current = ws
+    Promise.resolve(actions.activate(ws))
+      .then((ok) => {
+        if (ok !== false) actions.scan?.()
+      })
+      .catch(() => {
+        autoRef.current = ''
+      })
+  }, [state.snapshot?.workspaceRoot, state.snapshot?.active?.root])
+
   return (
     <div className="cm-root cm-inline">
       <div className="cm-topbar" style={{ minHeight: 44, paddingTop: 0 }}>
@@ -149,17 +174,8 @@ export function InlinePage(props: { state: State; actions: Actions; hostLanguage
       {!state.snapshot?.active ? (
         <div className="cm-scroll" style={{ padding: 20 }}>
           <Empty
-            title={tr('authorizeTitle')}
-            hint={tr('authorizeHint')}
-            action={
-              <ProjectPicker
-                tr={tr}
-                onPick={actions.activate}
-                activeRoot={state.snapshot?.active?.root}
-                workspace={state.snapshot?.workspaceRoot || state.snapshot?.sessionCwd}
-                lastSwitch={state.lastSwitch}
-              />
-            }
+            title={tr('authorizingTitle')}
+            hint={`${tr('authorizeHint')} · ${state.snapshot?.workspaceRoot || state.snapshot?.sessionCwd || '—'}`}
           />
         </div>
       ) : null}
