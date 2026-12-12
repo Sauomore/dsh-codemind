@@ -146,6 +146,23 @@ export function InlinePage(props: { state: State; actions: Actions; hostLanguage
       </div>
       {state.snapshot?.active ? <ViewTabs state={state} tr={tr} onPick={(id) => actions.setView(id)} compact /> : null}
       {state.error ? <div className="cm-error">{state.error}</div> : null}
+      {!state.snapshot?.active ? (
+        <div className="cm-scroll" style={{ padding: 20 }}>
+          <Empty
+            title={tr('authorizeTitle')}
+            hint={tr('authorizeHint')}
+            action={
+              <ProjectPicker
+                tr={tr}
+                onPick={actions.activate}
+                activeRoot={state.snapshot?.active?.root}
+                workspace={state.snapshot?.workspaceRoot || state.snapshot?.sessionCwd}
+                lastSwitch={state.lastSwitch}
+              />
+            }
+          />
+        </div>
+      ) : null}
       <div className="cm-body">
         <div className="cm-main">
           {view === 'overview'

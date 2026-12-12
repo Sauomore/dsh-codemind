@@ -21,14 +21,14 @@ const CSS_TEXT = `${String(rfCss)}\n${String(ownCss)}`
 const LOCALE = {
   zh: {
     nav: 'CodeMind',
-    viewTab: 'CodeMind',
+    viewTab: '授权',
     settingsSection: 'CodeMind',
     settingsDescription: '项目结构图：交互层、代码逻辑、流程与数据流',
     rightTitle: '结构速览',
   },
   en: {
     nav: 'CodeMind',
-    viewTab: 'CodeMind',
+    viewTab: 'Authorize',
     settingsSection: 'CodeMind',
     settingsDescription: 'Project structure graphs: interaction, logic, flow and data',
     rightTitle: 'Structure',
