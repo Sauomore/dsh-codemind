@@ -76,7 +76,7 @@ export function TopBar(props: { state: State; tr: (k: string) => string; actions
             tr={tr}
             onPick={actions.activate}
             activeRoot={state.snapshot?.active?.root}
-            workspace={state.snapshot?.sessionCwd || state.snapshot?.suggestedRoot}
+            workspace={state.snapshot?.workspaceRoot || state.snapshot?.sessionCwd || state.snapshot?.suggestedRoot}
             lastSwitch={state.lastSwitch}
           />
         </div>

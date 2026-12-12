@@ -36,6 +36,9 @@ export type Snapshot = {
   suggestedRoot?: string | null
   /** 宿主自动识别到的当前对话工作区。 */
   sessionCwd?: string | null
+  /** 本会话获准访问的工作区（围栏用同一个值）。 */
+  workspaceRoot?: string | null
+  workspaceSource?: string | null
   views: string[]
 }
 
@@ -224,7 +227,8 @@ export class codemindStore {
       const snapshot = await rpc<Snapshot>('hello')
       this.applySnapshot(snapshot)
       this.connect()
-      const wanted = snapshot.active?.root || snapshot.suggestedRoot || snapshot.settings?.lastProject
+      // 自动打开时只用“本会话获准的工作区”，越界的 suggestedRoot 会被围栏拒绝
+      const wanted = snapshot.active?.root || snapshot.workspaceRoot || snapshot.suggestedRoot
       if (!snapshot.active && wanted) {
         await this.activate(wanted)
       } else if (snapshot.active) {

@@ -78,25 +78,26 @@ export function ProjectPicker(props: {
   tr: (k: string) => string
   onPick: (root: string) => Promise<boolean> | void
   activeRoot?: string | null
-  /** 宿主自动识别到的当前对话工作区。 */
+  /** 本会话获准访问的工作区（宿主给出）。 */
   workspace?: string | null
   /** 最近一次切换结果，用于回显。 */
   lastSwitch?: { root: string; ok: boolean; at: number; message?: string } | null
 }) {
-  const [value, setValue] = React.useState('')
+  const [sub, setSub] = React.useState('')
   const [pending, setPending] = React.useState(false)
   const [failure, setFailure] = React.useState<string | null>(null)
 
+  const workspace = (props.workspace || '').trim()
+  const target = sub.trim() ? `${workspace.replace(/[\\/]+$/, '')}/${sub.trim().replace(/^[\\/]+/, '')}` : workspace
+
   const submit = async () => {
-    const root = value.trim().replace(/^["']|["']$/g, '')
-    if (!root || pending) return
+    if (!workspace || pending) return
     setPending(true)
     setFailure(null)
     try {
-      const ok = await props.onPick(root)
-      // onPick 可能不返回结果（旧签名），此时按“已提交”处理
+      const ok = await props.onPick(target)
       if (ok === false) setFailure(props.tr('switchFailed'))
-      else setValue('')
+      else setSub('')
     } catch (error: any) {
       setFailure(String(error?.message ?? error))
     } finally {
@@ -106,29 +107,31 @@ export function ProjectPicker(props: {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%', maxWidth: 560 }}>
+      <div style={{ fontSize: 11.5, color: 'var(--cm-text-2)', lineHeight: 1.6 }}>
+        {props.tr('sessionWorkspace')}: <code style={{ fontSize: 11.5 }}>{workspace || '—'}</code>
+      </div>
       <div style={{ display: 'flex', gap: 8 }}>
         <input
           className="cm-input"
-          value={value}
-          disabled={pending}
-          placeholder={props.activeRoot || props.tr('pathPlaceholder')}
+          value={sub}
+          disabled={pending || !workspace}
+          placeholder={props.tr('subPathPlaceholder')}
           onChange={(e) => {
-            setValue(e.target.value)
+            setSub(e.target.value)
             if (failure) setFailure(null)
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') submit()
-            if (e.key === 'Escape') setValue('')
+            if (e.key === 'Escape') setSub('')
           }}
         />
-        <Btn variant="primary" disabled={pending || !value.trim()} onClick={submit}>
-          {pending ? props.tr('switching') : props.tr('scanNow')}
+        <Btn variant="primary" disabled={pending || !workspace} onClick={submit}>
+          {pending ? props.tr('switching') : props.tr('useSession')}
         </Btn>
       </div>
       {failure ? (
         <div style={{ fontSize: 11.5, color: 'var(--cm-danger, #e05b4e)', lineHeight: 1.5 }}>{failure}</div>
       ) : null}
-      {/* 这里原本显示“当前对话工作区”，容易让人以为只能用它；已移除。 */}
       {props.lastSwitch ? (
         <div
           style={{
@@ -143,6 +146,7 @@ export function ProjectPicker(props: {
     </div>
   )
 }
+
 
 function KindsLegend({ nodes, tr }: { nodes: any[]; tr: (k: string) => string }) {
   const counts = React.useMemo(() => {
@@ -237,7 +241,7 @@ export function OverviewPage(props: { state: State; actions: Actions; tr: (k: st
               tr={tr}
               onPick={actions.activate}
               activeRoot={snapshot.active?.root}
-              workspace={snapshot.sessionCwd || snapshot.suggestedRoot} lastSwitch={state.lastSwitch}
+              workspace={snapshot.workspaceRoot || snapshot.sessionCwd || snapshot.suggestedRoot} lastSwitch={state.lastSwitch}
             />
           }
         />

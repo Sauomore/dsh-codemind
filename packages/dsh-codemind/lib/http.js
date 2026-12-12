@@ -57,65 +57,74 @@ export function isInside(parent, child) {
 }
 
 /**
- * 求这次调用被允许的工作区根目录。
+ * 解析这次调用“属于哪一个工作区”。
  *
- * 顺序（越靠前越“属于这次调用”）：
- *   1. 请求里带的 sessionId → 该会话的 cwd
- *   2. 宿主当前所有活跃会话的 cwd（桌面版就一个会话，通常是用户打开的项目）
- *   3. 宿主 workspace 服务的根
- *   4. workingDirectory.defaultDirectory（最后兜底，通常是宿主启动目录）
+ * 维护者要求（dsh-plugin-index #1055）：只能给**调用身份获准访问的那个工作区**，
+ * 不能把其他活跃会话的目录合并进来。所以这里只返回一个根。
  *
- * 拿不到任何目录时返回空数组，调用方必须拒绝。
+ * 取值顺序：
+ *   1. 请求里带的 sessionId（客户端在会话页会带上）
+ *   2. 宿主 peer 指向的会话
+ *   3. 最近创建的会话（桌面版就是当前对话）
+ *   4. 插件记录的当前对话工作区（agent 调用工具时写入）
+ *
+ * 都没有则返回 null，调用方必须拒绝。
  */
-export function allowedRoots(ctx, sessionId, app) {
-  const roots = []
-  const push = (value) => {
-    if (typeof value === 'string' && value.trim() && path.isAbsolute(value)) roots.push(value)
-  }
-  /** 会话的工作区可能挂在 cwd、header.cwd 或投影上，逐一尝试。 */
+export function resolveWorkspace(ctx, app, { sessionId, peer } = {}) {
+  const sessions = ctx?.sessions
   const cwdOf = (session) => {
-    if (!session) return
-    push(session.cwd)
-    push(session.header?.cwd)
-    push(session.workingDirectory)
-    push(session.workspace?.root)
+    if (!session) return null
+    for (const value of [session.header?.cwd, session.cwd, session.workingDirectory, session.workspace?.root]) {
+      if (typeof value === 'string' && value.trim() && path.isAbsolute(value)) return value
+    }
+    return null
+  }
+  const pick = (session, source) => {
+    const root = cwdOf(session)
+    if (!root) return null
+    return { root, source, sessionId: session?.id ?? session?.header?.id ?? null }
   }
 
-  // 0. 当前对话的工作区（agent 调用工具时记录）+ 上次用过的项目
-  push(app?.sessionCwd)
-  push(app?.settings?.get?.().lastProject)
-
-  // 1. 宿主里所有会话的工作区：这些就是“用户自己打开过的对话目录”，
-  //    不该只取最后一个——多开几个对话时会把正常目录误判成越界。
+  // 1) 显式 sessionId
   try {
-    const sessions = ctx?.sessions
-    if (sessions && typeof sessions.get === 'function' && typeof sessionId === 'string' && sessionId) {
-      cwdOf(sessions.get(sessionId))
-    }
-    if (sessions && typeof sessions.list === 'function') {
-      for (const session of sessions.list() || []) cwdOf(session)
+    if (typeof sessionId === 'string' && sessionId) {
+      const hit = pick(sessions?.get?.(sessionId), 'sessionId')
+      if (hit) return hit
     }
   } catch {
     /* 会话服务不可用 */
   }
 
+  // 2) peer 身份：不同宿主的字段名不一样，逐个试
   try {
-    const workspace = ctx?.get?.('workspace')
-    push(workspace?.root)
-    push(workspace?.current?.())
+    const ids = [peer?.sessionId, peer?.principal?.sessionId, peer?.principal?.session?.id, peer?.principal?.id]
+    for (const id of ids) {
+      if (typeof id !== 'string' || !id) continue
+      const hit = pick(sessions?.get?.(id), 'peer')
+      if (hit) return hit
+    }
   } catch {
-    /* 服务不存在 */
+    /* peer 结构不可读 */
   }
 
-  // 兜底：宿主默认目录（不是用户任意输入，仍然由宿主认定）
+  // 3) 最近创建的会话
   try {
-    const wd = ctx?.get?.('workingDirectory')
-    push(wd?.defaultDirectory)
+    const list = sessions?.list?.() || []
+    for (let i = list.length - 1; i >= 0; i--) {
+      const hit = pick(list[i], 'newest')
+      if (hit) return hit
+    }
   } catch {
-    /* 服务不存在 */
+    /* 列表不可用 */
   }
 
-  return [...new Set(roots)]
+  // 4) 插件记录的当前对话工作区
+  const remembered = app?.sessionCwd
+  if (typeof remembered === 'string' && remembered.trim() && path.isAbsolute(remembered)) {
+    return { root: remembered, source: 'remembered', sessionId: null }
+  }
+
+  return null
 }
 
 /**
@@ -208,35 +217,31 @@ async function readNodeBody(req, limit = 4 * 1024 * 1024) {
 }
 
 function makeDispatcher(ctx, app) {
-  /** 把请求的 root 夹到“调用会话授权的工作区”里；越界直接抛错。 */
-  const guard = (sessionId, root) => {
-    const roots = allowedRoots(ctx, sessionId, app)
-    if (!roots.length) {
-      throw new Error('codemind: 没有可用的会话工作区，拒绝访问（请先在 DSH 里打开一个会话/工作区）')
+  /** 把请求的 root 夹到“调用身份获准访问的那个工作区”里；越界直接抛错。 */
+  const guard = (sessionId, root, peer) => {
+    const ws = resolveWorkspace(ctx, app, { sessionId, peer })
+    if (!ws) {
+      throw new Error('codemind: 无法确定当前会话的工作区，请先在 DSH 里打开一个会话再试')
     }
     if (root === null || root === undefined || root === '') {
-      // 未指定目录：只允许用当前已激活项目，且它本身必须仍在工作区内
       if (!app.activeRoot) return null
-      if (!roots.some((r) => isInside(r, app.activeRoot))) {
-        throw new Error(
-          `codemind: 当前项目 ${app.activeRoot} 不在会话授权的工作区内（允许：${roots.join(', ')}）。` +
-            `请在 DSH 里把该目录设为当前工作区后重试。`,
-        )
+      if (!isInside(ws.root, app.activeRoot)) {
+        throw new Error(`codemind: 当前项目 ${app.activeRoot} 不在当前会话工作区 ${ws.root} 内`)
       }
       return null
     }
     const wanted = String(root)
     if (!path.isAbsolute(wanted)) throw new Error('codemind: root 必须是绝对路径')
-    if (!roots.some((r) => isInside(r, wanted))) {
+    if (!isInside(ws.root, wanted)) {
       throw new Error(
-        `codemind: ${wanted} 不在会话授权的工作区内（允许：${roots.join(', ')}）。` +
-          `这是宿主鉴权要求：只能扫描当前会话工作区及其子目录。`,
+        `codemind: ${wanted} 不在当前会话工作区 ${ws.root} 内。` +
+          `宿主鉴权要求只允许当前会话自己的工作区。`,
       )
     }
     return wanted
   }
 
-  return async (body) => {
+  return async (body, peer) => {
     const cmd = String(body?.cmd || '')
     const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : undefined
     // 计数：排查“某个命令被反复调用”这类循环问题
@@ -246,14 +251,20 @@ function makeDispatcher(ctx, app) {
       if (!['activate', 'scan', 'workspaces', 'hello', 'state'].includes(cmd)) return
       try {
         const file = path.join(path.dirname(settingsFile()), 'rpc.log')
-        const line = `${new Date().toISOString()} ${cmd} ${outcome} ${detail} roots=${allowedRoots(ctx, sessionId, app).join('|')}\n`
+        const line = `${new Date().toISOString()} ${cmd} ${outcome} ${detail} workspace=${resolveWorkspace(ctx, app, { sessionId, peer })?.root ?? '(none)'}\n`
         fs.appendFile(file, line).catch(() => {})
       } catch {
         /* 追踪失败不影响主流程 */
       }
     }
     try {
-      const result = await dispatchInner(body)
+      const result = await dispatchInner(body, peer)
+      const ws = resolveWorkspace(ctx, app, { sessionId, peer })
+      // 快照里带上“本会话获准的工作区”，界面据此显示并做“使用当前会话”按钮
+      if (result && typeof result === 'object' && 'revision' in result) {
+        result.workspaceRoot = ws?.root ?? null
+        result.workspaceSource = ws?.source ?? null
+      }
       const active = result && typeof result === 'object' ? (result.active?.root ?? null) : null
       trace('ok', `root=${JSON.stringify(body?.root ?? null)} active=${JSON.stringify(active)}`)
       return result
@@ -263,7 +274,7 @@ function makeDispatcher(ctx, app) {
     }
   }
 
-  async function dispatchInner(body) {
+  async function dispatchInner(body, peer) {
     const cmd = String(body?.cmd || '')
     const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : undefined
     switch (cmd) {
@@ -274,11 +285,11 @@ function makeDispatcher(ctx, app) {
         // A 方案：只允许激活落在调用会话工作区里的目录。
         // 必须 await：activate 内部要读缓存/overlay，不 await 会立刻返回**旧快照**，
         // 前端就表现为「点一次没反应，点第二次才对」。
-        return await app.activate(guard(sessionId, body.root ?? null))
+        return await app.activate(guard(sessionId, body.root ?? null, peer))
       case 'scan':
         // 扫描即读盘：没有激活项目时，必须显式给出一个在工作区内的目录
         if (!app.activeRoot) guard(sessionId, body.root ?? null)
-        else guard(sessionId, app.activeRoot)
+        else guard(sessionId, app.activeRoot, peer)
         return app.scan({ force: body.force === true })
       case 'view':
         return app.view(body.view)
@@ -286,7 +297,7 @@ function makeDispatcher(ctx, app) {
         return app.nodeDetail(body.id)
       case 'workspaces':
         // 只读诊断：这条命令实际能看到哪些工作区，便于排查“目录被拒”
-        return { allowed: allowedRoots(ctx, sessionId, app), active: app.activeRoot }
+        return { workspace: resolveWorkspace(ctx, app, { sessionId, peer }), active: app.activeRoot }
       case 'settings': {
         if (body.patch && typeof body.patch === 'object') {
           const next = await app.settings.patch(body.patch)
@@ -525,7 +536,7 @@ export function attachHttp(ctx, app, log = () => {}) {
       }
       try {
         const body = await readNodeBody(req)
-        const data = await dispatch(body)
+        const data = await dispatch(body, peer)
         sendNodeJson(res, 200, { ok: true, data })
       } catch (error) {
         sendNodeJson(res, 200, { ok: false, error: String(error?.message ?? error) })
@@ -561,7 +572,7 @@ export function attachHttp(ctx, app, log = () => {}) {
         clients: app.subscribers.size,
         clientReport: app.clientReport || null,
         commands: { ...app.commands },
-        workspaces: allowedRoots(ctx, undefined, app).length,
+        workspace: resolveWorkspace(ctx, undefined, app)?.root ?? null,
         version: PLUGIN_VERSION,
       })
     },
