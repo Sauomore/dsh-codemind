@@ -198,7 +198,7 @@ async function readNodeBody(req, limit = 4 * 1024 * 1024) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
-function makeDispatcher(ctx, app) {
+export function makeDispatcher(ctx, app) {
   /** 把请求的 root 夹到“调用身份获准访问的那个工作区”里；越界直接抛错。 */
   const guard = (sessionId, root, peer) => {
     const ws = resolveWorkspace(ctx, app, { sessionId, peer })
@@ -221,6 +221,20 @@ function makeDispatcher(ctx, app) {
       )
     }
     return wanted
+  }
+
+  /**
+   * 恢复的项目可能属于别的会话（上次用过的目录），一旦不在当前会话工作区就清掉，
+   * 否则用户一进来就会看到「scan: ... 不在当前会话工作区」这种无解的错误。
+   */
+  const dropForeignActive = (sessionId, peer) => {
+    if (!app.activeRoot) return
+    const ws = resolveWorkspace(ctx, app, { sessionId, peer })
+    if (!ws) return
+    if (!isInside(ws.root, app.activeRoot)) {
+      app.activeRoot = null
+      app.revision++
+    }
   }
 
   return async (body, peer) => {
@@ -253,20 +267,6 @@ function makeDispatcher(ctx, app) {
     } catch (error) {
       trace('error', `root=${JSON.stringify(body?.root ?? null)} msg=${String(error?.message ?? error).slice(0, 160)}`)
       throw error
-    }
-  }
-
-  /**
-   * 恢复的项目可能属于别的会话（上次用过的目录），一旦不在当前会话工作区就清掉，
-   * 否则用户一进来就会看到「scan: ... 不在当前会话工作区」这种无解的错误。
-   */
-  const dropForeignActive = (sessionId, peer) => {
-    if (!app.activeRoot) return
-    const ws = resolveWorkspace(ctx, app, { sessionId, peer })
-    if (!ws) return
-    if (!isInside(ws.root, app.activeRoot)) {
-      app.activeRoot = null
-      app.revision++
     }
   }
 
