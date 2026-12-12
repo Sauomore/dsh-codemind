@@ -256,12 +256,27 @@ function makeDispatcher(ctx, app) {
     }
   }
 
+  /**
+   * 恢复的项目可能属于别的会话（上次用过的目录），一旦不在当前会话工作区就清掉，
+   * 否则用户一进来就会看到「scan: ... 不在当前会话工作区」这种无解的错误。
+   */
+  const dropForeignActive = (sessionId, peer) => {
+    if (!app.activeRoot) return
+    const ws = resolveWorkspace(ctx, app, { sessionId, peer })
+    if (!ws) return
+    if (!isInside(ws.root, app.activeRoot)) {
+      app.activeRoot = null
+      app.revision++
+    }
+  }
+
   async function dispatchInner(body, peer) {
     const cmd = String(body?.cmd || '')
     const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : undefined
     switch (cmd) {
       case 'hello':
       case 'state':
+        dropForeignActive(sessionId, peer)
         return app.snapshot()
       case 'activate':
         // A 方案：只允许激活落在调用会话工作区里的目录。
@@ -269,11 +284,13 @@ function makeDispatcher(ctx, app) {
         // 前端就表现为「点一次没反应，点第二次才对」。
         return await app.activate(guard(sessionId, body.root ?? null, peer))
       case 'scan':
+        dropForeignActive(sessionId, peer)
         // 扫描即读盘：没有激活项目时，必须显式给出一个在工作区内的目录
         if (!app.activeRoot) guard(sessionId, body.root ?? null)
         else guard(sessionId, app.activeRoot, peer)
         return app.scan({ force: body.force === true })
       case 'view':
+        dropForeignActive(sessionId, peer)
         return app.view(body.view)
       case 'node':
         return app.nodeDetail(body.id)

@@ -239,21 +239,31 @@ export class codemindStore {
   async boot() {
     if (this.booted) return
     this.booted = true
-    try {
-      const snapshot = await rpc<Snapshot>('hello')
-      this.applySnapshot(snapshot)
-      this.connect()
-      // 自动打开时只用“本会话获准的工作区”，越界的 suggestedRoot 会被围栏拒绝
-      const wanted = snapshot.active?.root || snapshot.workspaceRoot || snapshot.suggestedRoot
-      if (!snapshot.active && wanted) {
-        await this.activate(wanted)
-      } else if (snapshot.active) {
-        this.loadView(this.viewFor(snapshot)).catch(() => {})
+    // 宿主刚启动 / 插件刚重载时 hello 可能短暂失败，
+    // 以前失败一次就永久停在 snapshot=null，界面只剩错误。
+    const limits = [0, 400, 900, 1800, 3000]
+    let lastError: any = null
+    for (const wait of limits) {
+      if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
+      try {
+        const snapshot = await rpc<Snapshot>('hello')
+        this.applySnapshot(snapshot, { force: true })
+        this.connect()
+        // 自动打开只认宿主给出的“本会话工作区”；没有就等用户点 CM授权
+        const wanted = snapshot.active?.root || snapshot.workspaceRoot
+        if (!snapshot.active && wanted) {
+          await this.activate(wanted)
+        } else if (snapshot.active) {
+          this.loadView(this.viewFor(snapshot)).catch(() => {})
+        }
+        if (this.state.error) this.update({ error: null })
+        return
+      } catch (error: any) {
+        lastError = error
       }
-    } catch (error: any) {
-      this.booted = false
-      this.update({ error: String(error?.message ?? error) })
     }
+    this.booted = false
+    this.update({ error: String(lastError?.message ?? lastError ?? 'boot failed') })
   }
 
   private connect() {
