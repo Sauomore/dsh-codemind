@@ -335,6 +335,8 @@ export class codemindStore {
     return JSON.stringify([
       snapshot.revision,
       snapshot.active?.root ?? null,
+      // 切换对话后 active 可能没变，但“当前会话工作区”变了，必须参与去重
+      snapshot.workspaceRoot ?? null,
       (snapshot as any).overlay?.updatedAt ?? null,
       snapshot.status?.phase ?? null,
       snapshot.status?.done ?? null,
@@ -469,6 +471,21 @@ export class codemindStore {
       const message = String(error?.message ?? error)
       this.update({ error: message, busy: false, lastSwitch: { root: String(root || ''), ok: false, at: Date.now(), message } })
       return false
+    }
+  }
+
+  /**
+   * 重新同步“当前会话的工作区”。
+   *
+   * 切换对话后 localStorage 里的当前会话已经变了，但客户端缓存的快照还是旧的，
+   * 于是“授权”判断会跳过（以为已经授权过同一个目录）。这里强制重新 hello。
+   */
+  async refreshWorkspace(): Promise<void> {
+    try {
+      const snapshot = await rpc<Snapshot>('hello')
+      this.applySnapshot(snapshot)
+    } catch {
+      /* 宿主不可用时保持原状 */
     }
   }
 

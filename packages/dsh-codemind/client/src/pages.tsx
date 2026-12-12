@@ -12,6 +12,7 @@ export type Actions = {
   setView: (view: string) => void
   activate: (root: string) => Promise<boolean> | void
   revoke?: () => void | Promise<void>
+  refreshWorkspace?: () => void | Promise<void>
   selectNode: (id: string | null) => void
   interpret: (target: { view?: string; nodeId?: string }) => Promise<string | null>
   saveNote: (id: string, text: string) => void

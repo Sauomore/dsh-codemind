@@ -164,6 +164,7 @@ export function apply(ctx: any) {
     },
     saveSettings: (patch: Record<string, unknown>) => store.saveSettings(patch),
     revoke: () => store.revoke(),
+    refreshWorkspace: () => store.refreshWorkspace(),
     // 设置区调的键名是 save；这里必须提供，否则每个开关点了都会抛
     // “api.save is not a function”，表现就是「设置点不动」。
     save: (patch: Record<string, unknown>) => store.saveSettings(patch),

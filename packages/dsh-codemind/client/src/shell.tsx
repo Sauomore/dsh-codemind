@@ -171,6 +171,25 @@ export function InlinePage(props: { state: State; actions: Actions; hostLanguage
   const view = state.activeView || 'overview'
   const autoRef = React.useRef('')
 
+  // 切换对话后当前会话变了，必须重新问宿主，否则会以为“已授权同一个目录”。
+  React.useEffect(() => {
+    let alive = true
+    const sync = () => {
+      if (alive) actions.refreshWorkspace?.()
+    }
+    sync()
+    const timer = setInterval(sync, 3000)
+    const onFocus = () => sync()
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
+    return () => {
+      alive = false
+      clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onFocus)
+    }
+  }, [])
+
   // 点开「CM授权」页签即视为授权：自动把当前会话的工作区交给 CodeMind 分析，
   // 并把页面切到图视图。用户不需要再点第二次按钮。
   React.useEffect(() => {

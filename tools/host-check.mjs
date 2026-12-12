@@ -1,29 +1,33 @@
 import path from 'node:path'
-import fs from 'node:fs'
 
-// 宿主侧冒烟：不启动真实宿主，用假的 ctx/app 把 dispatcher 跑一遍。
-// 目的：抓「return 之后声明」造成的 TDZ、命令缺 case、围栏判定这类问题。
+// 宿主侧冒烟：用假 ctx/app 跑 dispatcher，覆盖
+//   1) 跨会话项目被清空  2) 切换对话后工作区跟着变  3) 越界拒绝
 const mod = await import('../packages/dsh-codemind/lib/http.js')
 
-const root = 'D:\\Ariadne'
-const sessions = [{ id: 's1', header: { cwd: root } }]
+const A = 'D:\\Ariadne'
+const B = 'E:\\ICT'
+const sessions = [
+  { id: 's1', header: { cwd: A } },
+  { id: 's2', header: { cwd: B } },
+]
 const ctx = {
   sessions: { get: (id) => sessions.find((s) => s.id === id) || null, list: () => sessions },
   get: () => ({ defaultDirectory: 'C:\\temp' }),
 }
 
-// 最小可用的 app 替身：足够跑快照与激活
-const settings = { get: () => ({ lastProject: root }), patch: async () => ({}) }
-const project = { root, name: 'Ariadne', facts: null, factsLoaded: true, overlay: { views: {}, notes: {} } }
+const settings = { get: () => ({ lastProject: A }), patch: async () => ({}) }
+const project = (root) => ({ root, name: path.basename(root), facts: null, factsLoaded: true, overlay: { views: {}, notes: {} } })
 const app = {
-  activeRoot: 'C:\\Users\\Admin\\Desktop', // 故意放一个跨会话的目录，验证会被清掉
+  activeRoot: 'C:\\Users\\Admin\\Desktop', // 故意跨会话
   revision: 1,
   settings,
-  sessionCwd: root,
+  sessionCwd: A,
   commands: {},
   subscribers: new Set(),
-  active() { return this.activeRoot ? project : null },
-  snapshot() { return { revision: this.revision, active: this.active() ? { root: this.activeRoot, name: 'x' } : null, views: ['overview'] } },
+  active() { return this.activeRoot ? project(this.activeRoot) : null },
+  snapshot() {
+    return { revision: this.revision, active: this.active() ? { root: this.activeRoot, name: path.basename(this.activeRoot) } : null, views: ['overview'] }
+  },
   async activate(r) { this.activeRoot = r; this.revision++; return this.snapshot() },
   async scan() { return { ok: true } },
   view() { return { nodes: [], edges: [], view: 'logic' } },
@@ -33,28 +37,31 @@ const app = {
 }
 
 const dispatch = mod.makeDispatcher(ctx, app)
-const call = (cmd, extra = {}) => dispatch({ cmd, sessionId: 's1', ...extra }, undefined)
+const call = (cmd, extra = {}) => dispatch({ cmd, ...extra }, undefined)
 
-const hello = await call('hello')
-if (hello.active && hello.active.root.toLowerCase().includes('desktop')) {
-  throw new Error('跨会话的 active 没有被清掉：' + hello.active.root)
-}
-console.log('✔ hello：跨会话项目已清空，workspaceRoot =', hello.workspaceRoot)
+// 1) 跨会话项目
+const h1 = await call('hello', { sessionId: 's1' })
+if (h1.active && /desktop/i.test(h1.active.root)) throw new Error('跨会话项目没被清掉')
+if (path.resolve(h1.workspaceRoot) !== path.resolve(A)) throw new Error('s1 工作区不对: ' + h1.workspaceRoot)
+console.log('✔ hello(s1)：清掉跨会话项目，workspace =', h1.workspaceRoot)
 
-const activated = await call('activate', { root })
-if (!activated.active || path.resolve(activated.active.root) !== path.resolve(root)) {
-  throw new Error('activate 没有生效：' + JSON.stringify(activated.active))
-}
-console.log('✔ activate：', activated.active.root)
+// 2) 切换对话 → 工作区跟着变
+const h2 = await call('hello', { sessionId: 's2' })
+if (path.resolve(h2.workspaceRoot) !== path.resolve(B)) throw new Error('s2 工作区不对: ' + h2.workspaceRoot)
+console.log('✔ hello(s2)：切换对话后 workspace =', h2.workspaceRoot)
 
-const view = await call('view', { view: 'logic' })
-if (!view || !Array.isArray(view.nodes)) throw new Error('view 返回结构不对')
-console.log('✔ view：nodes =', view.nodes.length)
+// 3) 在 s2 授权 B 成功，授权 A 被拒
+const ok = await call('activate', { sessionId: 's2', root: B })
+if (path.resolve(ok.active.root) !== path.resolve(B)) throw new Error('s2 激活失败')
+console.log('✔ activate(s2)：', ok.active.root)
 
-// 越界必须拒绝
 let rejected = false
-try { await call('activate', { root: 'C:\\Windows' }) } catch { rejected = true }
-if (!rejected) throw new Error('越界目录没有被拒绝')
-console.log('✔ 越界拒绝：C:\\Windows')
+try { await call('activate', { sessionId: 's2', root: A }) } catch { rejected = true }
+if (!rejected) throw new Error('s2 授权越界目录没有被拒绝')
+console.log('✔ 越界拒绝：s2 不能授权', A)
+
+const view = await call('view', { sessionId: 's2', view: 'logic' })
+if (!view || !Array.isArray(view.nodes)) throw new Error('view 结构不对')
+console.log('✔ view：nodes =', view.nodes.length)
 
 console.log('\n宿主冒烟全部通过')
