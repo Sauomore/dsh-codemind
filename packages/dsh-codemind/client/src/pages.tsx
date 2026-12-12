@@ -204,17 +204,6 @@ export function OverviewPage(props: { state: State; actions: Actions; tr: (k: st
   }, [nodes.length])
 
 
-  // 空状态里带一行诊断：出问题时不靠猜，截图就能看出客户端到底拿到了什么
-  const diagLine = [
-    `snapshot=${state.snapshot ? 'yes' : 'null'}`,
-    `active=${state.snapshot?.active?.root || 'null'}`,
-    `connected=${state.connected ? 'yes' : 'no'}`,
-    `busy=${state.busy ? 'yes' : 'no'}`,
-    state.error ? `error=${String(state.error).slice(0, 80)}` : '',
-  ]
-    .filter(Boolean)
-    .join(' · ')
-
   const onInterpret = async () => {
     setBusy(true)
     try {
@@ -227,8 +216,7 @@ export function OverviewPage(props: { state: State; actions: Actions; tr: (k: st
   if (!snapshot)
     return (
       <div className="cm-scroll">
-        <Empty title={tr('emptyNoProject')} hint={tr('emptyNoProjectHint')} />
-        <div className="cm-diag">{diagLine}</div>
+        <Empty title={tr('emptyNoProject')} hint={tr('emptyNoProjectHint')} />
       </div>
     )
 

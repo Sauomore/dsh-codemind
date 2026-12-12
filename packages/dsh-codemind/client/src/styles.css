@@ -1478,12 +1478,4 @@ body[data-ds-dark-theme] .cm-settings {
 
 
 
-/* 空状态下的诊断行：只用于排障，样式保持低调 */
-.cm-diag {
-  text-align: center;
-  font-size: 11px;
-  color: var(--cm-text-4);
-  font-family: var(--dsh-font-family-code, ui-monospace, monospace);
-  padding: 6px 12px 18px;
-  word-break: break-all;
-}
+

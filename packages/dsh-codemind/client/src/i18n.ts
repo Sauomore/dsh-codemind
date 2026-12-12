@@ -65,7 +65,7 @@ const zh: Dict = {
   aiSaved: '解读已写入 overlay.json，下次打开还在。',
 
   emptyNoProject: '还没有选择要分析的项目',
-  emptyNoProjectHint: 'codemind 会自动分析当前会话的工作目录；也可以手动填一个绝对路径。',
+  emptyNoProjectHint: 'CodeMind 以当前 DSH 会话的工作目录为准；切换对话即切换工作区。',
   emptyNoFacts: '还没有分析结果',
   emptyNoFactsHint: '点「开始分析」扫描项目结构。大仓库会先给出主干的形状，再按需展开。',
   emptyView: '这个视图没有内容',
