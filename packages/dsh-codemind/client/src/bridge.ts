@@ -138,14 +138,24 @@ const EMPTY: State = {
  * 越界的目录会被拒绝（A 方案）。拿不到会话 id 时 Host 会退回宿主默认目录。
  */
 function currentSessionId(): string | undefined {
+  // 与 dsh-context 一致：宿主把“当前对话”写在 localStorage 的这个键里。
+  // 不读它就只能猜，之前猜成了别的会话（授权到 C:/Users/Admin/Desktop）。
+  try {
+    const raw = localStorage.getItem('dsh.sessions.current')
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      const id = parsed?.sessionId ?? parsed?.id ?? parsed?.session?.id
+      if (typeof id === 'string' && id) return id
+    }
+  } catch {
+    /* 读不到继续用下面的兜底 */
+  }
   try {
     const anyWin = window as any
     const fromHost = anyWin.__DSH_BOOT__?.sessionId ?? anyWin.__DSH_SESSION_ID__
     if (typeof fromHost === 'string' && fromHost) return fromHost
-    const match = String(location.hash || '').match(/session[=/]([\w-]{6,})/i)
-    if (match) return match[1]
   } catch {
-    /* 拿不到就算了，Host 侧会退回默认工作区 */
+    /* ignore */
   }
   return undefined
 }

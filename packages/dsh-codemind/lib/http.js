@@ -63,12 +63,11 @@ export function isInside(parent, child) {
  * 不能把其他活跃会话的目录合并进来。所以这里只返回一个根。
  *
  * 取值顺序：
- *   1. 请求里带的 sessionId（客户端在会话页会带上）
+ *   1. 请求里带的 sessionId（客户端从 localStorage 的 dsh.sessions.current 读取，
+ *      与 dsh-context 插件识别当前对话的方式一致）
  *   2. 宿主 peer 指向的会话
- *   3. 最近创建的会话（桌面版就是当前对话）
- *   4. 插件记录的当前对话工作区（agent 调用工具时写入）
  *
- * 都没有则返回 null，调用方必须拒绝。
+ * 两者都没有就返回 null —— 宁可拒绝，也不要把别的会话的目录当成“当前”。
  */
 export function resolveWorkspace(ctx, app, { sessionId, peer } = {}) {
   const sessions = ctx?.sessions
@@ -105,23 +104,6 @@ export function resolveWorkspace(ctx, app, { sessionId, peer } = {}) {
     }
   } catch {
     /* peer 结构不可读 */
-  }
-
-  // 3) 最近创建的会话
-  try {
-    const list = sessions?.list?.() || []
-    for (let i = list.length - 1; i >= 0; i--) {
-      const hit = pick(list[i], 'newest')
-      if (hit) return hit
-    }
-  } catch {
-    /* 列表不可用 */
-  }
-
-  // 4) 插件记录的当前对话工作区
-  const remembered = app?.sessionCwd
-  if (typeof remembered === 'string' && remembered.trim() && path.isAbsolute(remembered)) {
-    return { root: remembered, source: 'remembered', sessionId: null }
   }
 
   return null
@@ -251,7 +233,7 @@ function makeDispatcher(ctx, app) {
       if (!['activate', 'scan', 'workspaces', 'hello', 'state'].includes(cmd)) return
       try {
         const file = path.join(path.dirname(settingsFile()), 'rpc.log')
-        const line = `${new Date().toISOString()} ${cmd} ${outcome} ${detail} workspace=${resolveWorkspace(ctx, app, { sessionId, peer })?.root ?? '(none)'}\n`
+        const line = `${new Date().toISOString()} ${cmd} ${outcome} ${detail} session=${sessionId ?? '(none)'} workspace=${resolveWorkspace(ctx, app, { sessionId, peer })?.root ?? '(none)'}\n`
         fs.appendFile(file, line).catch(() => {})
       } catch {
         /* 追踪失败不影响主流程 */
