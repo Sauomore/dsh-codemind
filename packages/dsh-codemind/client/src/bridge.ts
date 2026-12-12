@@ -109,6 +109,10 @@ export type State = {
   refreshToken: number
   /** 最近一次项目切换的结果，供扫描区回显。 */
   lastSwitch?: { root: string; ok: boolean; at: number; message?: string } | null
+  /** 当前授权：哪个目录、什么时候授权的。 */
+  auth?: { root: string; at: number } | null
+  /** 用户主动取消授权后置 true，避免自动授权立刻把它开回来。 */
+  revoked?: boolean
 }
 
 const EMPTY: State = {
@@ -124,6 +128,8 @@ const EMPTY: State = {
   focusNonce: 0,
   aiText: {},
   refreshToken: 0,
+  auth: null,
+  revoked: false,
   lastSwitch: null,
 }
 
@@ -410,7 +416,11 @@ export class codemindStore {
       })
       // 清空后立刻重新拉当前视图，避免闪一下空页
       this.loadView(this.viewFor(snapshot), { force: true }).catch(() => {})
-      this.update({ lastSwitch: { root: snapshot.active?.root || String(root || ''), ok: true, at: Date.now() } })
+      this.update({
+        lastSwitch: { root: snapshot.active?.root || String(root || ''), ok: true, at: Date.now() },
+        auth: snapshot.active?.root ? { root: snapshot.active.root, at: Date.now() } : null,
+        revoked: false,
+      })
 
       // 兜底：切换后给 2 秒。若当前视图仍没有图、也不在加载中，说明这条路走不通，
       // 直接整页重载一次——这就是“切换时强制刷新”，保证用户不会卡在旧画面上。
@@ -440,6 +450,13 @@ export class codemindStore {
       this.update({ error: message, busy: false, lastSwitch: { root: String(root || ''), ok: false, at: Date.now(), message } })
       return false
     }
+  }
+
+  /** 取消授权：清掉当前项目，并阻止自动授权立刻把它开回来。 */
+  async revoke(): Promise<void> {
+    this.update({ auth: null, revoked: true })
+    await this.activate(null)
+    this.update({ auth: null, revoked: true })
   }
 
   async loadView(view: string, opts: { force?: boolean } = {}) {

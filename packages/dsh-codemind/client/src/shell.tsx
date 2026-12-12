@@ -36,6 +36,43 @@ function projectLine(state: State) {
 
 /* ------------------------------ 顶栏 ------------------------------ */
 
+
+/* 授权状态：自动授权后让用户看得见“授权了哪个目录、什么时候”。 */
+function AuthBadge(props: { state: State; tr: (k: string) => string; actions: Actions }) {
+  const { state, tr, actions } = props
+  const auth = state.auth
+  const root = auth?.root || state.snapshot?.active?.root || ''
+  if (!root) {
+    return (
+      <span className="cm-pill" data-tone="idle" title={tr('notAuthorized')}>
+        <span className="cm-dot" data-pulse="0" />
+        {tr('notAuthorized')}
+      </span>
+    )
+  }
+  const when = auth?.at ? new Date(auth.at).toLocaleTimeString() : ''
+  return (
+    <span className="cm-pill" data-tone="ok" title={`${tr('authorized')}: ${root}`}>
+      <span className="cm-dot" />
+      <span style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        {tr('authorized')} {root}
+        {when ? ` · ${when}` : ''}
+      </span>
+      {actions.revoke ? (
+        <button
+          type="button"
+          className="cm-link"
+          style={{ border: 'none', background: 'transparent', color: 'inherit', padding: '0 0 0 6px', cursor: 'pointer', font: 'inherit', opacity: 0.8 }}
+          onClick={() => actions.revoke?.()}
+          title={tr('revokeAuth')}
+        >
+          {tr('revokeAuth')}
+        </button>
+      ) : null}
+    </span>
+  )
+}
+
 export function TopBar(props: { state: State; tr: (k: string) => string; actions: Actions; compact?: boolean }) {
   const { state, tr, actions } = props
   const project = projectLine(state)
@@ -61,6 +98,7 @@ export function TopBar(props: { state: State; tr: (k: string) => string; actions
         </div>
       ) : null}
       <div className="cm-spacer" />
+      <AuthBadge state={state} tr={tr} actions={actions} />
       <StatusPill status={state.snapshot?.status} tr={tr} />
       {project ? (
         <>
@@ -136,6 +174,7 @@ export function InlinePage(props: { state: State; actions: Actions; hostLanguage
   // 点开「CM授权」页签即视为授权：自动把当前会话的工作区交给 CodeMind 分析，
   // 并把页面切到图视图。用户不需要再点第二次按钮。
   React.useEffect(() => {
+    if (state.revoked) return
     const ws = String(state.snapshot?.workspaceRoot || state.snapshot?.sessionCwd || '').trim()
     if (!ws) return
     const norm = (p) => String(p || '').replace(/\\/g, '/').toLowerCase()
@@ -165,6 +204,7 @@ export function InlinePage(props: { state: State; actions: Actions; hostLanguage
         </div>
         {projectLine(state) ? <span className="cm-project-name">{projectLine(state)!.name}</span> : null}
         <div className="cm-spacer" />
+        <AuthBadge state={state} tr={tr} actions={actions} />
         <StatusPill status={state.snapshot?.status} tr={tr} />
         <Btn variant="ghost" icon={<OpenIcon size={13} />} onClick={() => props.onOpenPanel?.()}>{tr('openFull')}</Btn>
         <Btn icon={<RefreshIcon />} onClick={actions.scan}>{tr('rescan')}</Btn>
