@@ -3,12 +3,13 @@
 //   GET  /codemind/events   — SSE：扫描进度、状态、AI 聚焦
 //   GET  /codemind/health   — 自检
 //
-// 鉴权（2026-12 依 polang233 的要求加固）：
-//   1) 所有路由声明 auth: 'required'，交给宿主核对 DSH 会话；
-//   2) 再自己校验 DSH 会话 cookie，宿主 peer 与会话 cookie 都没有就 401；
-//   3) 任何读盘的命令都必须落在“调用会话授权的工作区”之内。
-// 旧实现只做同源校验，本地任意进程不带 Origin 即可调用 activate 扫描任意目录，
-// 这是未授权访问，已修掉。
+// 鉴权（DSH 0.3.0+ 官方方式）：
+//   1) 路由声明 auth: 'required'，由 WebServer 完成 Host/Origin 与凭据校验，
+//      通过后把已准入的 Peer 作为第三个参数交给 handler；
+//   2) 没有 Peer 时（非 WebServer 载体）调用 connection.authentication.authenticate()，
+//      与宿主使用同一套凭据验证，插件不再自己读 cookie；
+//   3) 身份用于会话访问控制：owner 可访问存活会话，会话身份仅限自身/祖先；
+//   4) 任何读盘的命令都必须落在“调用会话的工作区”之内。
 import { interpret, listProviders, probeStream, resolveModel } from './llm.js'
 import { VIEW_IDS } from './defaults.js'
 import { cacheDir, settingsFile } from './fsx.js'
@@ -30,7 +31,10 @@ const JSON_HEADERS = {
 }
 
 /** 宿主注入的会话 cookie 形如 dsh-auth-<id>=…；与 ego-browser 的判定保持一致。 */
-const DSH_AUTH_COOKIE_RE = /(?:^|;\s*)dsh-auth-[^=]+=/
+// 官方鉴权：DSH 0.3.0 起由 connection.authentication 统一验证凭据，
+// 插件自己的路由也走它，不再手写 cookie 探测。
+const REJECTION_UNAUTHORIZED = 401
+const REJECTION_UNAVAILABLE = 503
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS })
@@ -180,10 +184,31 @@ export function resolveWorkspace(ctx, app, { sessionId, peer } = {}) {
  *
  * 这样既不会放过未授权请求，也不会把合法的桌面请求挡在外面。
  */
-function hasHostAuth(req, peer) {
-  if (peer !== undefined && peer !== null) return true
-  const cookie = String(req?.headers?.cookie ?? '')
-  return DSH_AUTH_COOKIE_RE.test(cookie)
+/**
+ * 走官方的连接鉴权（DSH 0.3.0+）。
+ *
+ * 路由声明 auth: 'required' 后，WebServer 已经完成准入并把 Peer 作为第三个参数传入，
+ * 这时直接用它；没有 Peer 时（非 WebServer 载体、或更早的宿主）调用
+ * ctx.connection.authentication.authenticate(request)，与宿主使用同一套凭据校验。
+ *
+ * 两层都拿不到身份就拒绝，绝不自己猜 cookie。
+ */
+export async function admitRequest(ctx, request, peer) {
+  if (peer !== undefined && peer !== null) return { peer, via: 'webserver' }
+
+  const connection = ctx?.get?.('connection') ?? ctx?.connection
+  const authentication = connection?.authentication
+  if (typeof authentication?.authenticate === 'function') {
+    try {
+      const result = authentication.authenticate(request)
+      if (result?.peer && !result.peer.signal?.aborted) return { peer: result.peer, via: 'authentication' }
+      return { rejection: result?.rejection ?? REJECTION_UNAUTHORIZED }
+    } catch {
+      return { rejection: REJECTION_UNAVAILABLE }
+    }
+  }
+
+  return { rejection: REJECTION_UNAUTHORIZED }
 }
 
 /** Node 版同源校验（handler 路由拿到的是 IncomingMessage）。 */
@@ -193,7 +218,7 @@ function isSameOriginNode(req) {
   if (req.headers['sec-fetch-site'] === 'cross-site') return false
   const origin = req.headers.origin
   // 没有 Origin 的请求（非浏览器、或服务端 fetch）不再自动放行，
-  // 由 hasHostAuth 判断；这里只决定“同源”这一维。
+  // 身份由 admitRequest 判断；这里只决定“同源”这一维。
   if (!origin) return true
   try {
     return new URL(origin).host === host
@@ -202,13 +227,13 @@ function isSameOriginNode(req) {
   }
 }
 
-/** 鉴权 + 同源一起判。 */
-function isTrustedNode(req, peer) {
-  return isSameOriginNode(req) && hasHostAuth(req, peer)
+/** 同源判定；身份由 admitRequest 依据官方鉴权结果给出。 */
+function isSameOriginOnly(req) {
+  return isSameOriginNode(req)
 }
 
-/** Fetch Request 版校验（resource 路由）：同源 + 宿主会话鉴权。 */
-function isTrusted(request, peer) {
+/** Fetch Request 版同源判定（身份由 admitRequest 负责）。 */
+function isTrusted(request) {
   let url
   try {
     url = new URL(request.url)
@@ -226,7 +251,7 @@ function isTrusted(request, peer) {
       return false
     }
   }
-  return hasHostAuth(request, peer)
+  return true
 }
 
 function sendNodeJson(res, status, payload) {
@@ -584,11 +609,16 @@ export function attachHttp(ctx, app, log = () => {}) {
     // 交给宿主核对 DSH 会话；handler 里再自己确认一次
     auth: 'required',
     handler: async (req, res, peer) => {
-      const authed = isTrustedNode(req, peer)
-      if (!authed) {
-        const cookie = req.headers['cookie']
-        res.writeHead(cookie ? 403 : 401, JSON_HEADERS)
-        res.end(JSON.stringify({ ok: false, error: cookie ? 'forbidden' : 'unauthorized' }))
+      if (!isSameOriginOnly(req)) {
+        res.writeHead(403, JSON_HEADERS)
+        res.end(JSON.stringify({ ok: false, error: 'forbidden' }))
+        return
+      }
+      // 身份由宿主确认：WebServer 传入的 Peer，或官方 connection.authentication 的校验结果
+      const admission = await admitRequest(ctx, { headers: req.headers, signal: req.signal }, peer)
+      if (!admission.peer) {
+        res.writeHead(admission.rejection ?? 401, JSON_HEADERS)
+        res.end(JSON.stringify({ ok: false, error: 'unauthorized' }))
         return
       }
       if (req.method !== 'POST') {
@@ -598,7 +628,7 @@ export function attachHttp(ctx, app, log = () => {}) {
       }
       try {
         const body = await readNodeBody(req)
-        const data = await dispatch(body, peer)
+        const data = await dispatch(body, admission.peer)
         sendNodeJson(res, 200, { ok: true, data })
       } catch (error) {
         sendNodeJson(res, 200, { ok: false, error: String(error?.message ?? error) })
@@ -611,9 +641,9 @@ export function attachHttp(ctx, app, log = () => {}) {
     path: '/codemind/events',
     auth: 'required',
     resource: async (request, peer) => {
-      if (!isTrusted(request, peer)) {
-        return new Response('unauthorized', { status: request.headers.get('cookie') ? 403 : 401 })
-      }
+      if (!isTrusted(request)) return new Response('forbidden', { status: 403 })
+      const admission = await admitRequest(ctx, request, peer)
+      if (!admission.peer) return new Response('unauthorized', { status: admission.rejection ?? 401 })
       return sseStream(ctx, app, request)
     },
   }))
@@ -623,9 +653,9 @@ export function attachHttp(ctx, app, log = () => {}) {
     path: '/codemind/health',
     auth: 'required',
     resource: async (request, peer) => {
-      if (!isTrusted(request, peer)) {
-        return new Response('unauthorized', { status: request.headers.get('cookie') ? 403 : 401 })
-      }
+      if (!isTrusted(request)) return new Response('forbidden', { status: 403 })
+      const admission = await admitRequest(ctx, request, peer)
+      if (!admission.peer) return new Response('unauthorized', { status: admission.rejection ?? 401 })
       return json({
         ok: true,
         pid: process.pid,

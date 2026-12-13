@@ -2,6 +2,38 @@ import path from 'node:path'
 
 const mod = await import('../packages/dsh-codemind/lib/http.js')
 
+// ---------------- 官方便携鉴权：connection.authentication ----------------
+const fakePeer = { principal: { kind: 'owner' }, signal: { aborted: false } }
+
+const ctxWithAuth = (authenticate) => ({ get: (name) => (name === 'connection' ? { authentication: { authenticate } } : undefined) })
+
+const viaAuth = await mod.admitRequest(ctxWithAuth(() => ({ peer: fakePeer })), { headers: {} }, undefined)
+if (viaAuth.peer !== fakePeer) throw new Error('connection.authentication 返回的 Peer 没有被采用')
+console.log('✔ 无 WebServer Peer 时走 connection.authentication →', viaAuth.via)
+
+const denied = await mod.admitRequest(ctxWithAuth(() => ({ rejection: 401 })), { headers: {} }, undefined)
+if (denied.peer || denied.rejection !== 401) throw new Error('鉴权失败没有被拒绝')
+console.log('✔ authenticate 返回 rejection:401 → 拒绝')
+
+const unavailable = await mod.admitRequest(
+  ctxWithAuth(() => {
+    throw new Error('provider failed')
+  }),
+  { headers: {} },
+  undefined,
+)
+if (unavailable.rejection !== 503) throw new Error('provider 抛错应返回 503，实际 ' + unavailable.rejection)
+console.log('✔ provider 抛错 → 503')
+
+const viaServer = await mod.admitRequest({ get: () => undefined }, { headers: {} }, fakePeer)
+if (viaServer.peer !== fakePeer) throw new Error('WebServer 传入的 Peer 没有被采用')
+console.log('✔ WebServer 已准入的 Peer 直接采用')
+
+const none = await mod.admitRequest({ get: () => undefined }, { headers: {} }, undefined)
+if (none.peer || none.rejection !== 401) throw new Error('既无 Peer 也无鉴权服务时应拒绝')
+console.log('✔ 无 Peer / 无鉴权服务 → 拒绝（不再手写 cookie）')
+
+// ---------------- 会话身份 + 工作区 ----------------
 const A = 'D:\\Ariadne'
 const B = 'E:\\ICT'
 const sessions = [
@@ -10,12 +42,12 @@ const sessions = [
 ]
 const ctx = {
   sessions: { get: (id) => sessions.find((s) => s.id === id) || null, list: () => sessions },
-  get: () => ({ defaultDirectory: 'C:\\temp' }),
+  get: () => undefined,
 }
 
 const settings = { get: () => ({ lastProject: A }), patch: async () => ({}) }
 const project = (root) => ({ root, name: path.basename(root), facts: null, factsLoaded: true, overlay: { views: {}, notes: {} } })
-const makeApp = () => ({
+const app = {
   activeRoot: 'C:\\Users\\Admin\\Desktop',
   revision: 1,
   settings,
@@ -32,50 +64,29 @@ const makeApp = () => ({
   nodeDetail() { return null },
   setFocus() { return {} },
   async emit() {},
-})
+}
 
-const app = makeApp()
 const dispatch = mod.makeDispatcher(ctx, app)
 const owner = { principal: { kind: 'owner' } }
 const asSession = (id) => ({ principal: { kind: 'session', sessionId: id } })
-
 const call = (cmd, extra = {}, peer = owner) => dispatch({ cmd, ...extra }, peer)
 
-// 1) owner 可以访问任意存活会话
 const h1 = await call('hello', { sessionId: 's1' })
-if (path.resolve(h1.workspaceRoot) !== path.resolve(A)) throw new Error('owner 访问 s1 失败: ' + h1.workspaceRoot)
+if (path.resolve(h1.workspaceRoot) !== path.resolve(A)) throw new Error('owner 访问 s1 失败')
 console.log('✔ owner + s1 →', h1.workspaceRoot)
 
-// 2) 会话身份访问自己：允许
 const h2 = await call('hello', { sessionId: 's2' }, asSession('s2'))
-if (path.resolve(h2.workspaceRoot) !== path.resolve(B)) throw new Error('会话自身访问失败: ' + h2.workspaceRoot)
+if (path.resolve(h2.workspaceRoot) !== path.resolve(B)) throw new Error('会话自身访问失败')
 console.log('✔ session(s2) + s2 →', h2.workspaceRoot)
 
-// 3) 会话身份访问别人的会话：拒绝
-let denied = ''
-try {
-  const h3 = await call('activate', { sessionId: 's1', root: A }, asSession('s2'))
-  if (!h3) denied = 'no-throw'
-} catch (error) {
-  denied = String(error.message)
-}
-if (!denied) throw new Error('会话身份越权没有被拒绝')
-console.log('✔ session(s2) + s1 → 拒绝：', denied.slice(0, 60))
+let deniedSession = false
+try { await call('activate', { sessionId: 's1', root: A }, asSession('s2')) } catch { deniedSession = true }
+if (!deniedSession) throw new Error('会话身份越权没有被拒绝')
+console.log('✔ session(s2) + s1 → 拒绝')
 
-// 4) 不存在的会话：拒绝
-let denied2 = ''
-try {
-  await call('hello', { sessionId: 'ghost' }, owner)
-} catch (error) {
-  denied2 = String(error.message)
-}
-if (!denied2) console.log('· 不存在的会话：hello 未抛错（正常，snapshot 里 active 为空）')
-else console.log('✔ 不存在的会话 → 拒绝：', denied2.slice(0, 60))
-
-// 5) 越界目录仍然拒绝
-let denied3 = false
-try { await call('activate', { sessionId: 's1', root: 'C:\\Windows' }) } catch { denied3 = true }
-if (!denied3) throw new Error('越界目录没有被拒绝')
+let deniedPath = false
+try { await call('activate', { sessionId: 's1', root: 'C:\\Windows' }) } catch { deniedPath = true }
+if (!deniedPath) throw new Error('越界目录没有被拒绝')
 console.log('✔ 越界目录 → 拒绝')
 
-console.log('\n身份校验冒烟全部通过')
+console.log('\n宿主冒烟全部通过（含官方鉴权 API）')
