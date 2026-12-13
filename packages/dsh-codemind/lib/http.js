@@ -57,6 +57,62 @@ export function isInside(parent, child) {
 }
 
 /**
+ * 取宿主确认的调用方身份。
+ *
+ * 维护者要求（#1055 第三轮）：客户端可以继续传 sessionId，
+ * 但服务端必须先确认“当前身份有权访问这个会话”。
+ *
+ * 身份来自 handler 收到的 peer.principal（宿主认证后才有），
+ * 形态在不同宿主里可能是字符串或对象，这里统一成 { kind, ... }。
+ */
+const principalOf = (peer) => {
+  const value = peer?.principal
+  if (value === undefined || value === null) return null
+  if (typeof value === 'string') return { kind: value }
+  if (typeof value === 'object') return value
+  return null
+}
+
+/**
+ * 当前身份能否访问该会话。
+ *
+ *  - owner：宿主主人，可访问所有存活会话
+ *  - session / agent：只能访问自己，以及自己的祖先会话（子代理场景）
+ *  - 其它身份：拒绝
+ *
+ * 会话必须真实存在，不能用伪造 id 命中。
+ */
+const canAccessSession = (ctx, peer, sessionId) => {
+  const sessions = ctx?.sessions
+  const session = typeof sessions?.get === 'function' ? sessions.get(sessionId) : null
+  if (!session) return { ok: false, reason: '会话不存在' }
+
+  const principal = principalOf(peer)
+  const kind = principal?.kind
+  if (kind === 'owner' || kind === 'user') return { ok: true, reason: 'owner' }
+
+  if (kind === 'session' || kind === 'agent' || kind === 'subagent') {
+    const ownId = principal?.sessionId ?? principal?.id ?? principal?.session?.id
+    if (!ownId) return { ok: false, reason: '会话身份缺少 id' }
+    if (ownId === sessionId) return { ok: true, reason: 'self' }
+    // 允许访问自己的祖先会话（子代理读父会话）
+    let cursor = session
+    for (let depth = 0; cursor && depth < 16; depth++) {
+      const parent = cursor.parentSession ?? cursor.header?.parentSessionId ?? cursor.header?.parent
+      const parentId = typeof parent === 'string' ? parent : parent?.id
+      if (!parentId) break
+      if (parentId === ownId) return { ok: true, reason: 'ancestor' }
+      cursor = typeof sessions.get === 'function' ? sessions.get(parentId) : null
+    }
+    return { ok: false, reason: '不是本会话' }
+  }
+
+  // 未知身份一律拒绝；错误里带上真实形态，方便宿主侧核对应使用的字段名。
+  const shape = principal ? JSON.stringify(principal).slice(0, 120) : 'none'
+  return { ok: false, reason: `无法识别的调用方身份 ${shape}` }
+}
+
+/**
  * 解析这次调用“属于哪一个工作区”。
  *
  * 维护者要求（dsh-plugin-index #1055）：只能给**调用身份获准访问的那个工作区**，
@@ -84,9 +140,13 @@ export function resolveWorkspace(ctx, app, { sessionId, peer } = {}) {
     return { root, source, sessionId: session?.id ?? session?.header?.id ?? null }
   }
 
-  // 1) 显式 sessionId
+  // 1) 显式 sessionId —— 必须先确认当前身份有权访问该会话
   try {
     if (typeof sessionId === 'string' && sessionId) {
+      const verdict = canAccessSession(ctx, peer, sessionId)
+      if (!verdict.ok) {
+        return { denied: `当前身份无权访问会话 ${sessionId}（${verdict.reason}）` }
+      }
       const hit = pick(sessions?.get?.(sessionId), 'sessionId')
       if (hit) return hit
     }
@@ -205,6 +265,9 @@ export function makeDispatcher(ctx, app) {
     if (!ws) {
       throw new Error('codemind: 无法确定当前会话的工作区，请先在 DSH 里打开一个会话再试')
     }
+    if (ws.denied) {
+      throw new Error(`codemind: ${ws.denied}`)
+    }
     if (root === null || root === undefined || root === '') {
       if (!app.activeRoot) return null
       if (!isInside(ws.root, app.activeRoot)) {
@@ -230,7 +293,7 @@ export function makeDispatcher(ctx, app) {
   const dropForeignActive = (sessionId, peer) => {
     if (!app.activeRoot) return
     const ws = resolveWorkspace(ctx, app, { sessionId, peer })
-    if (!ws) return
+    if (!ws || ws.denied) return
     if (!isInside(ws.root, app.activeRoot)) {
       app.activeRoot = null
       app.revision++
@@ -247,7 +310,7 @@ export function makeDispatcher(ctx, app) {
       if (!['activate', 'scan', 'workspaces', 'hello', 'state'].includes(cmd)) return
       try {
         const file = path.join(path.dirname(settingsFile()), 'rpc.log')
-        const line = `${new Date().toISOString()} ${cmd} ${outcome} ${detail} session=${sessionId ?? '(none)'} workspace=${resolveWorkspace(ctx, app, { sessionId, peer })?.root ?? '(none)'}\n`
+        const line = `${new Date().toISOString()} ${cmd} ${outcome} ${detail} session=${sessionId ?? '(none)'} principal=${JSON.stringify(peer?.principal ?? null)} workspace=${(() => { const w = resolveWorkspace(ctx, app, { sessionId, peer }); return w?.denied ? 'denied:' + w.denied : w?.root ?? '(none)' })()}\n`
         fs.appendFile(file, line).catch(() => {})
       } catch {
         /* 追踪失败不影响主流程 */

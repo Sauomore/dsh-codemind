@@ -26,6 +26,16 @@ export function apply(ctx) {
   // “调用会话授权的工作区”，否则只能退到宿主启动目录，导致正常项目被误拒。
   ctx.inject(['webServer', 'sessions', 'workingDirectory'], (scoped) => {
     const dispose = attachHttp(scoped, app, log)
+    // 一次性记录宿主确认的调用方身份形态：用于核对“当前身份”字段，
+    // 避免再靠猜 peer.principal 的结构。
+    try {
+      const connection = scoped.get?.('connection') ?? scoped.connection
+      const principal = connection?.browserPeer?.principal ?? null
+      const file = path.join(path.dirname(settingsFile()), 'rpc.log')
+      fs.appendFile(file, `${new Date().toISOString()} boot principal=${JSON.stringify(principal)}\n`, () => {})
+    } catch {
+      /* 记录失败不影响插件 */
+    }
     return () => {
       try {
         dispose?.()

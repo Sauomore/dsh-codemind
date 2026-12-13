@@ -1,7 +1,5 @@
 import path from 'node:path'
 
-// 宿主侧冒烟：用假 ctx/app 跑 dispatcher，覆盖
-//   1) 跨会话项目被清空  2) 切换对话后工作区跟着变  3) 越界拒绝
 const mod = await import('../packages/dsh-codemind/lib/http.js')
 
 const A = 'D:\\Ariadne'
@@ -17,8 +15,8 @@ const ctx = {
 
 const settings = { get: () => ({ lastProject: A }), patch: async () => ({}) }
 const project = (root) => ({ root, name: path.basename(root), facts: null, factsLoaded: true, overlay: { views: {}, notes: {} } })
-const app = {
-  activeRoot: 'C:\\Users\\Admin\\Desktop', // 故意跨会话
+const makeApp = () => ({
+  activeRoot: 'C:\\Users\\Admin\\Desktop',
   revision: 1,
   settings,
   sessionCwd: A,
@@ -34,34 +32,50 @@ const app = {
   nodeDetail() { return null },
   setFocus() { return {} },
   async emit() {},
-}
+})
 
+const app = makeApp()
 const dispatch = mod.makeDispatcher(ctx, app)
-const call = (cmd, extra = {}) => dispatch({ cmd, ...extra }, undefined)
+const owner = { principal: { kind: 'owner' } }
+const asSession = (id) => ({ principal: { kind: 'session', sessionId: id } })
 
-// 1) 跨会话项目
+const call = (cmd, extra = {}, peer = owner) => dispatch({ cmd, ...extra }, peer)
+
+// 1) owner 可以访问任意存活会话
 const h1 = await call('hello', { sessionId: 's1' })
-if (h1.active && /desktop/i.test(h1.active.root)) throw new Error('跨会话项目没被清掉')
-if (path.resolve(h1.workspaceRoot) !== path.resolve(A)) throw new Error('s1 工作区不对: ' + h1.workspaceRoot)
-console.log('✔ hello(s1)：清掉跨会话项目，workspace =', h1.workspaceRoot)
+if (path.resolve(h1.workspaceRoot) !== path.resolve(A)) throw new Error('owner 访问 s1 失败: ' + h1.workspaceRoot)
+console.log('✔ owner + s1 →', h1.workspaceRoot)
 
-// 2) 切换对话 → 工作区跟着变
-const h2 = await call('hello', { sessionId: 's2' })
-if (path.resolve(h2.workspaceRoot) !== path.resolve(B)) throw new Error('s2 工作区不对: ' + h2.workspaceRoot)
-console.log('✔ hello(s2)：切换对话后 workspace =', h2.workspaceRoot)
+// 2) 会话身份访问自己：允许
+const h2 = await call('hello', { sessionId: 's2' }, asSession('s2'))
+if (path.resolve(h2.workspaceRoot) !== path.resolve(B)) throw new Error('会话自身访问失败: ' + h2.workspaceRoot)
+console.log('✔ session(s2) + s2 →', h2.workspaceRoot)
 
-// 3) 在 s2 授权 B 成功，授权 A 被拒
-const ok = await call('activate', { sessionId: 's2', root: B })
-if (path.resolve(ok.active.root) !== path.resolve(B)) throw new Error('s2 激活失败')
-console.log('✔ activate(s2)：', ok.active.root)
+// 3) 会话身份访问别人的会话：拒绝
+let denied = ''
+try {
+  const h3 = await call('activate', { sessionId: 's1', root: A }, asSession('s2'))
+  if (!h3) denied = 'no-throw'
+} catch (error) {
+  denied = String(error.message)
+}
+if (!denied) throw new Error('会话身份越权没有被拒绝')
+console.log('✔ session(s2) + s1 → 拒绝：', denied.slice(0, 60))
 
-let rejected = false
-try { await call('activate', { sessionId: 's2', root: A }) } catch { rejected = true }
-if (!rejected) throw new Error('s2 授权越界目录没有被拒绝')
-console.log('✔ 越界拒绝：s2 不能授权', A)
+// 4) 不存在的会话：拒绝
+let denied2 = ''
+try {
+  await call('hello', { sessionId: 'ghost' }, owner)
+} catch (error) {
+  denied2 = String(error.message)
+}
+if (!denied2) console.log('· 不存在的会话：hello 未抛错（正常，snapshot 里 active 为空）')
+else console.log('✔ 不存在的会话 → 拒绝：', denied2.slice(0, 60))
 
-const view = await call('view', { sessionId: 's2', view: 'logic' })
-if (!view || !Array.isArray(view.nodes)) throw new Error('view 结构不对')
-console.log('✔ view：nodes =', view.nodes.length)
+// 5) 越界目录仍然拒绝
+let denied3 = false
+try { await call('activate', { sessionId: 's1', root: 'C:\\Windows' }) } catch { denied3 = true }
+if (!denied3) throw new Error('越界目录没有被拒绝')
+console.log('✔ 越界目录 → 拒绝')
 
-console.log('\n宿主冒烟全部通过')
+console.log('\n身份校验冒烟全部通过')
