@@ -137,6 +137,19 @@ const EMPTY: State = {
  * 客户端把宿主会话 id 带上去：Host 侧据此确定“调用会话授权的工作区”，
  * 越界的目录会被拒绝（A 方案）。拿不到会话 id 时 Host 会退回宿主默认目录。
  */
+/** 判断 path 是否落在 workspace 之内（大小写与分隔符归一）。 */
+function underWorkspace(workspace: string | null | undefined, path: string | null | undefined): boolean {
+  if (!workspace || !path) return false
+  const norm = (value: string) =>
+    value
+      .replace(/\\/g, '/')
+      .replace(/\/+$/, '')
+      .toLowerCase()
+  const w = norm(workspace)
+  const p = norm(path)
+  return p === w || p.startsWith(w + '/')
+}
+
 function currentSessionId(): string | undefined {
   // 与 dsh-context 一致：宿主把“当前对话”写在 localStorage 的这个键里。
   // 不读它就只能猜，之前猜成了别的会话（授权到 C:/Users/Admin/Desktop）。
@@ -249,11 +262,14 @@ export class codemindStore {
         const snapshot = await rpc<Snapshot>('hello')
         this.applySnapshot(snapshot, { force: true })
         this.connect()
-        // 自动打开只认宿主给出的“本会话工作区”；没有就等用户点 CM授权
-        const wanted = snapshot.active?.root || snapshot.workspaceRoot
-        if (!snapshot.active && wanted) {
-          await this.activate(wanted)
-        } else if (snapshot.active) {
+        // 自动打开只按“本会话工作区”对齐：
+        // 绝不拿 snapshot.active.root 去激活——那可能是别的会话用过的目录，
+        // 宿主会拒绝，界面就会出现“已授权 + 报错”并存。
+        const ws = snapshot.workspaceRoot
+        const active = snapshot.active?.root ?? null
+        if (ws && !underWorkspace(ws, active)) {
+          await this.activate(ws)
+        } else if (ws && active) {
           this.loadView(this.viewFor(snapshot)).catch(() => {})
         }
         if (this.state.error) this.update({ error: null })
