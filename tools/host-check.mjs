@@ -2,7 +2,7 @@ import path from 'node:path'
 
 const mod = await import('../packages/dsh-codemind/lib/http.js')
 
-// ---------------- 官方便携鉴权：connection.authentication ----------------
+// ---------------- 官方鉴权（connection.authentication） ----------------
 const fakePeer = { principal: { kind: 'owner' }, signal: { aborted: false } }
 
 const ctxWithAuth = (authenticate) => ({ get: (name) => (name === 'connection' ? { authentication: { authenticate } } : undefined) })
@@ -33,7 +33,7 @@ const none = await mod.admitRequest({ get: () => undefined }, { headers: {} }, u
 if (none.peer || none.rejection !== 401) throw new Error('既无 Peer 也无鉴权服务时应拒绝')
 console.log('✔ 无 Peer / 无鉴权服务 → 拒绝（不再手写 cookie）')
 
-// ---------------- 会话身份 + 工作区 ----------------
+// ---------------- 会话身份 + 工作区 + 读取命令拦截 ----------------
 const A = 'D:\\Ariadne'
 const B = 'E:\\ICT'
 const sessions = [
@@ -60,8 +60,8 @@ const app = {
   },
   async activate(r) { this.activeRoot = r; this.revision++; return this.snapshot() },
   async scan() { return { ok: true } },
-  view() { return { nodes: [], edges: [], view: 'logic' } },
-  nodeDetail() { return null },
+  view() { return { nodes: [{ id: 'x' }], edges: [], view: 'logic' } },
+  nodeDetail(id) { return { id, name: 'secret' } },
   setFocus() { return {} },
   async emit() {},
 }
@@ -79,14 +79,29 @@ const h2 = await call('hello', { sessionId: 's2' }, asSession('s2'))
 if (path.resolve(h2.workspaceRoot) !== path.resolve(B)) throw new Error('会话自身访问失败')
 console.log('✔ session(s2) + s2 →', h2.workspaceRoot)
 
-let deniedSession = false
-try { await call('activate', { sessionId: 's1', root: A }, asSession('s2')) } catch { deniedSession = true }
-if (!deniedSession) throw new Error('会话身份越权没有被拒绝')
-console.log('✔ session(s2) + s1 → 拒绝')
+const expectThrow = async (label, command, extra, peer) => {
+  let threw = false
+  try { await call(command, extra, peer) } catch { threw = true }
+  if (!threw) throw new Error(`${label} 没有被拒绝`)
+  console.log(`✔ ${label} → 拒绝`)
+}
 
-let deniedPath = false
-try { await call('activate', { sessionId: 's1', root: 'C:\\Windows' }) } catch { deniedPath = true }
-if (!deniedPath) throw new Error('越界目录没有被拒绝')
-console.log('✔ 越界目录 → 拒绝')
+// 越权会话：状态 / 图表 / 节点详情都必须拒绝
+await expectThrow('session(s2) + hello s1', 'hello', { sessionId: 's1' }, asSession('s2'))
+await expectThrow('session(s2) + state s1', 'state', { sessionId: 's1' }, asSession('s2'))
+await expectThrow('session(s2) + view s1', 'view', { sessionId: 's1', view: 'logic' }, asSession('s2'))
+await expectThrow('session(s2) + node s1', 'node', { sessionId: 's1', id: 'c:x#Foo' }, asSession('s2'))
+await expectThrow('session(s2) + activate s1', 'activate', { sessionId: 's1', root: A }, asSession('s2'))
 
-console.log('\n宿主冒烟全部通过（含官方鉴权 API）')
+// 无 sessionId：无法确定身份 → 读取也必须拒绝
+await expectThrow('无 sessionId + view', 'view', { view: 'logic' }, owner)
+
+// 越界目录（owner 但路径不在工作区）
+await expectThrow('越界目录', 'activate', { sessionId: 's1', root: 'C:\\Windows' }, owner)
+
+// 正常读取（owner，工作区内）
+const v = await call('view', { sessionId: 's1', view: 'logic' })
+if (!Array.isArray(v.nodes)) throw new Error('view 返回结构不对')
+console.log('✔ owner 正常读取 view：nodes =', v.nodes.length)
+
+console.log('\n宿主冒烟全部通过（含官方鉴权 API 与读取命令拦截）')

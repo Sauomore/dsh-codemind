@@ -361,10 +361,28 @@ export function makeDispatcher(ctx, app) {
   async function dispatchInner(body, peer) {
     const cmd = String(body?.cmd || '')
     const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : undefined
+    // 状态、图表、节点详情都是“读取项目数据”，与 activate/scan 一样必须先确认身份。
+    // 之前只有激活和扫描走了围栏，其余命令会漏出别的会话已打开的项目内容。
+    const access = resolveWorkspace(ctx, app, { sessionId, peer })
+    const requireAccess = () => {
+      if (!access) {
+        throw new Error('codemind: 无法确定当前会话的工作区，请先在 DSH 里打开一个会话再试')
+      }
+      if (access.denied) throw new Error(`codemind: ${access.denied}`)
+      return access
+    }
+    const requireActiveInside = () => {
+      const ws = requireAccess()
+      if (app.activeRoot && !isInside(ws.root, app.activeRoot)) {
+        throw new Error(`codemind: 当前项目 ${app.activeRoot} 不在当前会话工作区 ${ws.root} 内`)
+      }
+      return ws
+    }
     switch (cmd) {
       case 'hello':
       case 'state':
         dropForeignActive(sessionId, peer)
+        requireAccess()
         return app.snapshot()
       case 'activate':
         // A 方案：只允许激活落在调用会话工作区里的目录。
@@ -379,8 +397,10 @@ export function makeDispatcher(ctx, app) {
         return app.scan({ force: body.force === true })
       case 'view':
         dropForeignActive(sessionId, peer)
+        requireActiveInside()
         return app.view(body.view)
       case 'node':
+        requireActiveInside()
         return app.nodeDetail(body.id)
       case 'workspaces':
         // 只读诊断：这条命令实际能看到哪些工作区，便于排查“目录被拒”
