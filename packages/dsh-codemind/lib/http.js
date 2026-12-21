@@ -13,6 +13,7 @@
 import { interpret, listProviders, probeStream, resolveModel } from './llm.js'
 import { VIEW_IDS } from './defaults.js'
 import { cacheDir, settingsFile } from './fsx.js'
+import { overlayFileOf } from './overlay.js'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createRequire } from 'node:module'
@@ -422,6 +423,9 @@ export function makeDispatcher(ctx, app) {
           resolved: await resolveModel(ctx, app.settings.get()),
         }
       case 'interpret': {
+        // 解读会读取节点详情/图并写回 overlay，和 view/node 一样必须先过身份校验
+        dropForeignActive(sessionId, peer)
+        requireActiveInside()
         const settings = app.settings.get()
         if (!settings.ai?.enabled) throw new Error('AI 解读已在设置中关闭')
         let request
@@ -455,6 +459,9 @@ export function makeDispatcher(ctx, app) {
           reasoningEffort: body.reasoningEffort,
         })
       case 'reset': {
+        // 重置会删盘：同样先确认当前身份可访问、且目标项目就在当前会话工作区内
+        dropForeignActive(sessionId, peer)
+        requireActiveInside()
         const p = app.active()
         if (!p) throw new Error('还没有选择项目')
         if (body.what === 'cache') {
@@ -468,8 +475,13 @@ export function makeDispatcher(ctx, app) {
           return { ok: true, root: p.root }
         }
         if (body.what === 'overlay') {
-          const file = body.file
-          if (file) await fs.rm(file, { force: true }).catch(() => {})
+          // 不再接受客户端传入的 file：只删由当前项目计算出来的 overlay，
+          // 且它必须仍在该项目之内（atlasDir 可由设置改动，所以要再查一次）。
+          const file = overlayFileOf(p.root, app.settings.get())
+          if (!isInside(p.root, file)) {
+            throw new Error(`codemind: overlay 路径 ${file} 不在已授权项目 ${p.root} 内，拒绝删除`)
+          }
+          await fs.rm(file, { force: true }).catch(() => {})
           p.overlay = null
           p.overlayMtime = 0
           app.revision++
@@ -529,12 +541,16 @@ export function makeDispatcher(ctx, app) {
         return { ok: true }
       }
       case 'overlay': {
+        dropForeignActive(sessionId, peer)
+        requireActiveInside()
         const p = app.active()
         if (!p) throw new Error('还没有选择项目')
         const overlay = await app.refreshOverlay(p)
         return overlay
       }
       case 'note': {
+        dropForeignActive(sessionId, peer)
+        requireActiveInside()
         const id = String(body.id || '')
         if (!id) throw new Error('note 需要 id')
         await app.mutateOverlay((overlay) => {
